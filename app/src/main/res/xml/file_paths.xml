@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path
+        name="label_photos_cache"
+        path="label_photos/" />
+    <files-path
+        name="label_photos_files"
+        path="label_photos/" />
+</paths>

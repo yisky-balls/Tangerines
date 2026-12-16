@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Monochrome Stylized Tangerine Body -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillAlpha="1.0"
+        android:pathData="M54,45.2 C58.2,43.7 63.8,43.9 68.1,46.9 C72.7,50.1 74.4,55.2 74.4,60.1 C74.4,69.1 66.2,75.6 54,75.6 C41.8,75.6 33.6,69.1 33.6,60.1 C33.6,55.2 35.3,50.1 39.9,46.9 C44.2,43.9 49.8,43.7 54,45.2 Z" />
+
+    <!-- Stem -->
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeAlpha="0.90"
+        android:strokeWidth="2.3"
+        android:strokeLineCap="round"
+        android:pathData="M54,45.2 Q54.2,39.4 56.4,35.8" />
+
+    <!-- Detached Geometric Leaf -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillAlpha="0.72"
+        android:pathData="M57.8,39.4 C59.4,33.6 64.8,31.4 71.2,32.4 C69.0,38.4 63.8,41.2 57.8,39.4 Z" />
+</vector>

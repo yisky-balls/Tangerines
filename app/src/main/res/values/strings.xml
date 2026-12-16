@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">Tangerines</string>
+    <string name="widget_name">Tangerines 2×1</string>
+    <string name="widget_description">Totali giornalieri live e registrazione vocale in background 1-tap.</string>
+    <string name="widget_wide_name">Tangerines 4×1 (+1 Frutta)</string>
+    <string name="widget_wide_description">Totali live e microfono a sinistra + tasto contatore rapido +1 frutta a destra.</string>
+    <string name="shortcut_voice_short">Detta pasto</string>
+    <string name="shortcut_voice_long">Registra pasto a voce</string>
+    <string name="shortcut_camera_short">Etichetta</string>
+    <string name="shortcut_camera_long">Scansiona etichetta nutrizionale</string>
+</resources>

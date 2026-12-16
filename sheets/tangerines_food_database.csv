@@ -1,0 +1,27 @@
+name,aliases,kcal_per_100g,protein_per_100g,carbs_per_100g,fat_per_100g,unit_weight_grams,unit_label
+Mandarino,"mandarini, clementina, clementine",53,0.8,13.3,0.3,47,mandarino
+Petto di pollo,"pollo, pollo piastra, pollo grigliato",110,23.1,0.0,1.2,,
+Coscia di pollo cotta,"coscia di pollo, coscia pollo bollita, coscia pollo",165,25.0,0.0,7.0,,
+Lombata di suino,"lombata, suino, maiale, lonza",143,21.4,0.0,6.2,,
+Bovino scottona,"scottona, manzo, bovino",135,21.5,0.0,5.2,,
+Albume,"albumi, albume bollito, egg whites",52,10.9,0.7,0.2,35,albume
+Uovo intero,"uovo, uova",143,12.6,0.7,9.5,60,uovo
+Latte PS,"latte, latte parzialmente scremato, milk",46,3.3,4.9,1.5,200,bicchiere
+Yogurt greco 0%,"yogurt greco, yogurt, fage",54,10.3,3.0,0.0,150,vasetto
+Riso bianco cotto,"riso cotto, riso, riso bianco, rice cooked",130,2.7,28.2,0.3,,
+Patate bollite,"patata, patate, patata bollita, patate rosolate",86,1.7,20.0,0.1,150,patata
+Pasta cotta,"rigatoni, rigatoni cotti, pasta",158,5.8,30.9,0.9,,
+Baguette,"pane, pane baguette",274,9.0,55.0,1.5,,
+Pisellini verdi,"pisellini, piselli",81,5.4,14.5,0.4,,
+Mais dolce,mais,86,3.3,19.0,1.2,,
+Passata di pomodoro,"passata, pomodoro",32,1.6,5.8,0.2,,
+Olio EVO,"olio, olio oliva, olio extravergine, olio di cottura",884,0.0,0.0,100.0,10,cucchiaio
+Olio di sesamo,olio sesamo,884,0.0,0.0,100.0,10,cucchiaio
+Burro,butter,717,0.8,0.1,81.1,10,noce
+Salsa di soia,"soia, soy sauce",53,8.1,4.9,0.1,15,cucchiaio
+Cachi mela,"cachi, kaki, cachi mela",70,0.6,18.6,0.2,165,cachi
+Mela,"mele, mela media, apple",52,0.3,13.8,0.2,150,mela
+Ananas fresco,ananas,50,0.5,13.1,0.1,,
+Barretta proteica Eurospin,"barretta proteica, barretta, protein bar",370,32.0,34.0,11.0,50,barretta
+Raviolini vitello Conad,"raviolini, raviolini vitello",265,11.0,38.0,7.5,,
+Turkey patty,"turkey patties, hamburger tacchino",150,20.0,2.0,7.0,80,patty

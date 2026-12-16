@@ -1,0 +1,29 @@
+# Gradle & Android build artifacts
+*.iml
+.gradle/
+.kotlin/
+build/
+app/build/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# IDE
+/.idea/caches
+/.idea/libraries
+/.idea/modules.xml
+/.idea/workspace.xml
+/.idea/navEditor.xml
+/.idea/assetWizardSettings.xml
+
+# Local config, secrets, keystores & generated binaries
+local.properties
+*.jks
+*.keystore
+releases/*.apk
+
+# Personal spreadsheet backups (keep generic CSV food catalog)
+sheets/*.xlsx
+
+# OS files
+.DS_Store

@@ -1,0 +1,29 @@
+# Tangerines v1.0.0 R8 Keep Rules (AGP 9 automatically merges src/main/keepRules/*.keep)
+
+# Kotlinx Serialization models & generated serializers
+-keepattributes *Annotation*, InnerClasses, Signature, EnclosingMethod
+-keep,includedescriptorclasses class com.yifeng.tangerines.data.remote.**$$serializer { *; }
+-keep,includedescriptorclasses class com.yifeng.tangerines.domain.model.**$$serializer { *; }
+-keepclassmembers class com.yifeng.tangerines.data.remote.** {
+    *** Companion;
+}
+-keepclassmembers class com.yifeng.tangerines.domain.model.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.yifeng.tangerines.data.remote.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keepclasseswithmembers class com.yifeng.tangerines.domain.model.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+
+# WorkManager Workers instantiated via reflection
+-keep class com.yifeng.tangerines.sync.SheetsSyncWorker { *; }
+
+# Jetpack Glance AppWidgets, Receivers, and ActionCallbacks instantiated via reflection
+-keep class com.yifeng.tangerines.widget.** implements androidx.glance.appwidget.action.ActionCallback { *; }
+-keep class com.yifeng.tangerines.widget.** extends androidx.glance.appwidget.GlanceAppWidget { *; }
+-keep class com.yifeng.tangerines.widget.** extends androidx.glance.appwidget.GlanceAppWidgetReceiver { *; }
+
+# Room entities, DAOs, and query projection classes
+-keep class com.yifeng.tangerines.data.local.** { *; }
