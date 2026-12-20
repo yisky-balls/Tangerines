@@ -13,11 +13,13 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -117,6 +119,9 @@ import com.yifeng.tangerines.ui.theme.SourceDbGreen
 import com.yifeng.tangerines.ui.theme.SourceDbGreenBg
 import com.yifeng.tangerines.ui.theme.SourceEstAmber
 import com.yifeng.tangerines.ui.theme.TangerinesDimens
+import com.yifeng.tangerines.ui.theme.liquidGlass
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlinx.coroutines.launch
 import java.text.NumberFormat
 import java.time.DayOfWeek
@@ -147,11 +152,23 @@ fun StatsScreen(
     var showFullWeightHistorySheet by remember { mutableStateOf(false) }
 
     val isBulk = uiState.settings.weightGoalMode == WeightGoalMode.BULK
+    val statsBackdrop = rememberLayerBackdrop {
+        drawRect(DotCanvas)
+        drawContent()
+    }
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     Scaffold(
         containerColor = DotCanvas,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = { SnackbarHost(snackbarHostState) }
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .padding(bottom = TangerinesDimens.FloatingNavBottomClearance)
+            )
+        }
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -172,119 +189,125 @@ fun StatsScreen(
                 }
             )
 
-            LazyColumn(
+            Box(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
-                contentPadding = PaddingValues(
-                    horizontal = TangerinesDimens.ScreenHorizontalPadding,
-                    vertical = 4.dp
-                ),
-                verticalArrangement = Arrangement.spacedBy(TangerinesDimens.SectionSpacing)
+                    .fillMaxWidth()
             ) {
-                // 1. Segmented range pill in alto (controlla tutti i grafici e insight del periodo)
-                item(key = "range_selector") {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = DotSurfaceRaised,
-                        tonalElevation = 0.dp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(1.dp, DotDivider, RoundedCornerShape(16.dp))
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            StatsRange.entries.forEach { range ->
-                                DotSegmentTab(
-                                    label = range.label,
-                                    selected = uiState.selectedRange == range,
-                                    onClick = { viewModel.selectRange(range) },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .layerBackdrop(statsBackdrop),
+                    contentPadding = PaddingValues(
+                        start = TangerinesDimens.ScreenHorizontalPadding,
+                        end = TangerinesDimens.ScreenHorizontalPadding,
+                        top = 58.dp,
+                        bottom = TangerinesDimens.FloatingNavBottomClearance + navBarBottom + 16.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(TangerinesDimens.SectionSpacing)
+                ) {
+                    // 1. Pie Chart Macro + Valutazione della giornata selezionata (Bulk/Cut-aware)
+                    item(key = "day_pie_eval") {
+                        DayMacroPieAndEvaluationCard(
+                            selectedDayIso = uiState.selectedDayIso,
+                            evaluation = uiState.dayEvaluation,
+                            onPreviousDay = { viewModel.shiftAnalysisDay(-1) },
+                            onNextDay = { viewModel.shiftAnalysisDay(1) }
+                        )
+                    }
+
+                    // 2. NUOVA Card Ritmo & TDEE adattivo
+                    item(key = "pace_tdee") {
+                        PaceAndTdeeCard(
+                            insights = uiState.progressInsights,
+                            rangeLabel = uiState.selectedRange.label,
+                            isBulk = isBulk
+                        )
+                    }
+
+                    // 3. Grafico Peso interattivo (con switch Bulk/Cut e tasto compatto + Peso)
+                    item(key = "weight_chart") {
+                        WeightChartCard(
+                            summary = uiState.weightSummary,
+                            points = uiState.filteredWeightPoints,
+                            goalMode = uiState.settings.weightGoalMode,
+                            onGoalModeChange = viewModel::setWeightGoalMode,
+                            onOpenWeightEditor = { dateIso -> weightSheetDateIso = dateIso }
+                        )
+                    }
+
+                    // 4. Grafico Calorie interattivo + bilancio target + macro split
+                    item(key = "calorie_chart") {
+                        CalorieChartCard(
+                            stats = uiState.calorieStats,
+                            targetKcal = uiState.settings.targetKcal,
+                            avgDailyTargetDelta = uiState.progressInsights.avgDailyTargetDeltaKcal,
+                            isBulk = isBulk,
+                            selectedDayIso = uiState.selectedDayIso,
+                            onSelectDay = viewModel::selectAnalysisDay
+                        )
+                    }
+
+                    // 5. NUOVA Card Costanza & Streak (Calendario dot-matrix 28gg tappabile)
+                    item(key = "consistency_28") {
+                        ConsistencyCalendarCard(
+                            insights = uiState.progressInsights,
+                            selectedDayIso = uiState.selectedDayIso,
+                            onSelectDay = viewModel::selectAnalysisDay
+                        )
+                    }
+
+                    // 6. NUOVA Card Top Alimenti del periodo
+                    if (uiState.progressInsights.topFoodsByKcal.isNotEmpty()) {
+                        item(key = "top_foods") {
+                            TopFoodsPeriodCard(
+                                insights = uiState.progressInsights,
+                                rangeLabel = uiState.selectedRange.label
+                            )
+                        }
+                    }
+
+                    // 7. Storico pesate COMPATTO (ultime 3 pesate + bottone Vedi tutte in Bottom Sheet)
+                    if (uiState.weightSummary.points.isNotEmpty()) {
+                        item(key = "compact_weight_history") {
+                            CompactWeightHistoryCard(
+                                pointsDesc = uiState.weightSummary.points.asReversed(),
+                                isBulk = isBulk,
+                                onEditPoint = { pt -> weightSheetDateIso = pt.dateIso },
+                                onOpenFullHistory = { showFullWeightHistorySheet = true }
+                            )
                         }
                     }
                 }
 
-            // 2. Pie Chart Macro + Valutazione della giornata selezionata (Bulk/Cut-aware)
-            item(key = "day_pie_eval") {
-                DayMacroPieAndEvaluationCard(
-                    selectedDayIso = uiState.selectedDayIso,
-                    evaluation = uiState.dayEvaluation,
-                    onPreviousDay = { viewModel.shiftAnalysisDay(-1) },
-                    onNextDay = { viewModel.shiftAnalysisDay(1) }
-                )
-            }
-
-            // 3. NUOVA Card Ritmo & TDEE adattivo
-            item(key = "pace_tdee") {
-                PaceAndTdeeCard(
-                    insights = uiState.progressInsights,
-                    rangeLabel = uiState.selectedRange.label,
-                    isBulk = isBulk
-                )
-            }
-
-            // 4. Grafico Peso interattivo (con switch Bulk/Cut e tasto compatto + Peso)
-            item(key = "weight_chart") {
-                WeightChartCard(
-                    summary = uiState.weightSummary,
-                    points = uiState.filteredWeightPoints,
-                    goalMode = uiState.settings.weightGoalMode,
-                    onGoalModeChange = viewModel::setWeightGoalMode,
-                    onOpenWeightEditor = { dateIso -> weightSheetDateIso = dateIso }
-                )
-            }
-
-            // 5. Grafico Calorie interattivo + bilancio target + macro split
-            item(key = "calorie_chart") {
-                CalorieChartCard(
-                    stats = uiState.calorieStats,
-                    targetKcal = uiState.settings.targetKcal,
-                    avgDailyTargetDelta = uiState.progressInsights.avgDailyTargetDeltaKcal,
-                    isBulk = isBulk,
-                    selectedDayIso = uiState.selectedDayIso,
-                    onSelectDay = viewModel::selectAnalysisDay
-                )
-            }
-
-            // 6. NUOVA Card Costanza & Streak (Calendario dot-matrix 28gg tappabile)
-            item(key = "consistency_28") {
-                ConsistencyCalendarCard(
-                    insights = uiState.progressInsights,
-                    selectedDayIso = uiState.selectedDayIso,
-                    onSelectDay = viewModel::selectAnalysisDay
-                )
-            }
-
-            // 7. NUOVA Card Top Alimenti del periodo
-            if (uiState.progressInsights.topFoodsByKcal.isNotEmpty()) {
-                item(key = "top_foods") {
-                    TopFoodsPeriodCard(
-                        insights = uiState.progressInsights,
-                        rangeLabel = uiState.selectedRange.label
-                    )
+                // Segmented range pill sticky in Apple Dark Liquid Glass
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .padding(
+                            horizontal = TangerinesDimens.ScreenHorizontalPadding,
+                            vertical = 4.dp
+                        )
+                        .liquidGlass(
+                            shape = CircleShape,
+                            backdrop = statsBackdrop
+                        )
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    StatsRange.entries.forEach { range ->
+                        DotSegmentTab(
+                            label = range.label,
+                            selected = uiState.selectedRange == range,
+                            useGlassActiveStyle = true,
+                            activeShape = CircleShape,
+                            onClick = { viewModel.selectRange(range) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
-
-            // 8. Storico pesate COMPATTO (ultime 3 pesate + bottone Vedi tutte in Bottom Sheet)
-            if (uiState.weightSummary.points.isNotEmpty()) {
-                item(key = "compact_weight_history") {
-                    CompactWeightHistoryCard(
-                        pointsDesc = uiState.weightSummary.points.asReversed(),
-                        isBulk = isBulk,
-                        onEditPoint = { pt -> weightSheetDateIso = pt.dateIso },
-                        onOpenFullHistory = { showFullWeightHistorySheet = true }
-                    )
-                }
-            }
-
-            item { Spacer(Modifier.height(20.dp)) }
-        }
         }
     }
 

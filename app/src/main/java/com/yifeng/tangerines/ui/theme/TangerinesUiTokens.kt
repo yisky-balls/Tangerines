@@ -1,5 +1,6 @@
 package com.yifeng.tangerines.ui.theme
 
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -28,10 +30,12 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -41,9 +45,22 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.emptyBackdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.colorControls
+import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.effects.vibrancy
+import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.highlight.HighlightStyle
+import com.kyant.backdrop.shadow.InnerShadow
+import com.kyant.backdrop.shadow.Shadow
+import com.yifeng.tangerines.data.prefs.LiquidGlassStyle
 
 /**
  * Griglia spaziale e primitivi OLED condivisi fra Chat, Progressi, Alimenti e Settings.
@@ -55,6 +72,181 @@ object TangerinesDimens {
     val SectionSpacing: Dp = 12.dp
     val MinTouchTarget: Dp = 48.dp
     val ChartYAxisWidth: Dp = 40.dp
+    val FloatingNavBottomClearance: Dp = 78.dp
+}
+
+val LocalLiquidGlassStyle = staticCompositionLocalOf { LiquidGlassStyle.DEEP_OBSIDIAN }
+
+enum class LiquidGlassTone {
+    NEUTRAL,
+    CRIMSON
+}
+
+private data class LiquidGlassRecipe(
+    val fillColor: Color,
+    val fallbackFillColor: Color,
+    val blurRadius: Dp,
+    val brightness: Float,
+    val contrast: Float,
+    val refractionHeight: Dp,
+    val refractionAmount: Dp,
+    val depthEffect: Boolean,
+    val rimIntensity: Float,
+    val rimFalloff: Float,
+    val innerDarkAlpha: Float
+)
+
+private fun recipeFor(style: LiquidGlassStyle): LiquidGlassRecipe = when (style) {
+    LiquidGlassStyle.DEEP_OBSIDIAN -> LiquidGlassRecipe(
+        fillColor = Color(0xFF0E0E11).copy(alpha = 0.68f),
+        fallbackFillColor = Color(0xFF101014).copy(alpha = 0.88f),
+        blurRadius = 18.dp,
+        brightness = 0.01f,
+        contrast = 1.03f,
+        refractionHeight = 8.dp,
+        refractionAmount = 14.dp,
+        depthEffect = false,
+        rimIntensity = 0.34f,
+        rimFalloff = 1.6f,
+        innerDarkAlpha = 0.34f
+    )
+    LiquidGlassStyle.IOS_REGULAR -> LiquidGlassRecipe(
+        fillColor = Color(0xFF18181C).copy(alpha = 0.56f),
+        fallbackFillColor = Color(0xFF17171B).copy(alpha = 0.86f),
+        blurRadius = 16.dp,
+        brightness = 0.02f,
+        contrast = 1.05f,
+        refractionHeight = 8.dp,
+        refractionAmount = 15.dp,
+        depthEffect = false,
+        rimIntensity = 0.42f,
+        rimFalloff = 1.5f,
+        innerDarkAlpha = 0.24f
+    )
+    LiquidGlassStyle.IOS_CLEAR -> LiquidGlassRecipe(
+        fillColor = Color(0xFF121216).copy(alpha = 0.36f),
+        fallbackFillColor = Color(0xFF141418).copy(alpha = 0.82f),
+        blurRadius = 11.dp,
+        brightness = 0.03f,
+        contrast = 1.06f,
+        refractionHeight = 9.dp,
+        refractionAmount = 17.dp,
+        depthEffect = true,
+        rimIntensity = 0.48f,
+        rimFalloff = 1.45f,
+        innerDarkAlpha = 0.18f
+    )
+}
+
+/**
+ * Superficie Apple iOS 26 Dark Liquid Glass:
+ * - Interno pulito e profondo (nessuna striscia bianca plastica o bagliore interno bianco)
+ * - Rifrazione pulita solo lungo il bordo curvo (senza dispersione RGB arcobaleno sul testo)
+ * - Bordo speculare direzionale ultra-sottile (0.75dp) agli angoli opposti + leggera profondità scura interna
+ * - Reagisce istantaneamente al preset scelto in Settings via [LocalLiquidGlassStyle]
+ */
+@Composable
+fun Modifier.liquidGlass(
+    shape: CornerBasedShape,
+    backdrop: Backdrop? = null,
+    tone: LiquidGlassTone = LiquidGlassTone.NEUTRAL,
+    styleOverride: LiquidGlassStyle? = null,
+    elevatedBorder: Boolean = false
+): Modifier {
+    val activeStyle = styleOverride ?: LocalLiquidGlassStyle.current
+    val recipe = recipeFor(activeStyle)
+    val activeBackdrop = backdrop ?: emptyBackdrop()
+    val hasLiveBackdrop = backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
+    return this.drawBackdrop(
+        backdrop = activeBackdrop,
+        shape = { shape },
+        effects = {
+            if (backdrop != null) {
+                vibrancy()
+                colorControls(
+                    brightness = if (tone == LiquidGlassTone.CRIMSON) 0.02f else recipe.brightness,
+                    contrast = if (tone == LiquidGlassTone.CRIMSON) 1.04f else recipe.contrast
+                )
+                blur(radius = recipe.blurRadius.toPx())
+                lens(
+                    refractionHeight = recipe.refractionHeight.toPx(),
+                    refractionAmount = recipe.refractionAmount.toPx(),
+                    depthEffect = if (tone == LiquidGlassTone.CRIMSON) false else recipe.depthEffect,
+                    chromaticAberration = false
+                )
+            }
+        },
+        highlight = {
+            val intensity = when {
+                tone == LiquidGlassTone.CRIMSON -> 0.46f
+                elevatedBorder -> (recipe.rimIntensity + 0.08f).coerceAtMost(0.58f)
+                else -> recipe.rimIntensity
+            }
+            Highlight(
+                width = 0.75.dp,
+                blurRadius = 0.35.dp,
+                alpha = 1f,
+                style = HighlightStyle.Default(
+                    intensity = intensity,
+                    angle = 45f,
+                    falloff = recipe.rimFalloff
+                )
+            )
+        },
+        shadow = {
+            Shadow(
+                radius = 18.dp,
+                offset = DpOffset(0.dp, 6.dp),
+                color = Color.Black.copy(alpha = 0.56f)
+            )
+        },
+        innerShadow = {
+            // Sottile oscuramento interno lungo il perimetro (riflessione totale interna di vetro scuro)
+            InnerShadow(
+                radius = 8.dp,
+                offset = DpOffset.Zero,
+                color = Color.Black.copy(
+                    alpha = if (tone == LiquidGlassTone.CRIMSON) 0.30f else recipe.innerDarkAlpha
+                )
+            )
+        },
+        onDrawSurface = {
+            if (tone == LiquidGlassTone.CRIMSON) {
+                drawRect(
+                    color = if (hasLiveBackdrop) {
+                        Color(0xFF2C0E12).copy(alpha = 0.62f)
+                    } else {
+                        Color(0xFF2A1115).copy(alpha = 0.86f)
+                    }
+                )
+            } else {
+                drawRect(
+                    color = if (hasLiveBackdrop) recipe.fillColor else recipe.fallbackFillColor
+                )
+            }
+        }
+    )
+}
+
+/**
+ * Pillola attiva discreta in stile iOS 26 Dark Mode (leggero sollevamento traslucido,
+ * senza bordi bianchi lucidi o plastificati).
+ */
+@Composable
+fun Modifier.liquidGlassActivePill(shape: CornerBasedShape): Modifier {
+    return this
+        .clip(shape)
+        .background(Color.White.copy(alpha = 0.095f), shape)
+        .border(
+            width = 0.5.dp,
+            brush = Brush.verticalGradient(
+                0.0f to Color.White.copy(alpha = 0.14f),
+                0.5f to Color.Transparent,
+                1.0f to Color.Transparent
+            ),
+            shape = shape
+        )
 }
 
 enum class DotButtonStyle {
@@ -197,14 +389,23 @@ fun DotHeaderIconPill(
     contentDescription: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    tint: Color = DotTextSecondary
+    tint: Color = DotTextSecondary,
+    liquidGlass: Boolean = false
 ) {
+    val shape = RoundedCornerShape(13.dp)
     Box(
         modifier = modifier
             .size(40.dp)
-            .clip(RoundedCornerShape(13.dp))
-            .background(DotSurfaceRaised)
-            .border(1.dp, DotDivider, RoundedCornerShape(13.dp))
+            .then(
+                if (liquidGlass) {
+                    Modifier.liquidGlass(shape = shape)
+                } else {
+                    Modifier
+                        .clip(shape)
+                        .background(DotSurfaceRaised)
+                        .border(1.dp, DotDivider, shape)
+                }
+            )
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -226,21 +427,11 @@ fun DotHeaderActionPill(
     iconTint: Color = DotAccent,
     highlighted: Boolean = false,
     showAccentDot: Boolean = false,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    liquidGlass: Boolean = false
 ) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = if (highlighted) DotSurfaceInteractive else DotSurfaceRaised,
-        modifier = modifier
-            .alpha(if (enabled) 1f else 0.45f)
-            .clip(RoundedCornerShape(14.dp))
-            .border(
-                1.dp,
-                if (highlighted) DotBorderSubtle else DotDivider,
-                RoundedCornerShape(14.dp)
-            )
-            .clickable(enabled = enabled, onClick = onClick)
-    ) {
+    val shape = RoundedCornerShape(14.dp)
+    val content: @Composable () -> Unit = {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -269,6 +460,34 @@ fun DotHeaderActionPill(
                 color = DotTextPrimary,
                 maxLines = 1
             )
+        }
+    }
+
+    if (liquidGlass) {
+        Box(
+            modifier = modifier
+                .alpha(if (enabled) 1f else 0.45f)
+                .liquidGlass(shape = shape, elevatedBorder = highlighted)
+                .clickable(enabled = enabled, onClick = onClick),
+            contentAlignment = Alignment.Center
+        ) {
+            content()
+        }
+    } else {
+        Surface(
+            shape = shape,
+            color = if (highlighted) DotSurfaceInteractive else DotSurfaceRaised,
+            modifier = modifier
+                .alpha(if (enabled) 1f else 0.45f)
+                .clip(shape)
+                .border(
+                    1.dp,
+                    if (highlighted) DotBorderSubtle else DotDivider,
+                    shape
+                )
+                .clickable(enabled = enabled, onClick = onClick)
+        ) {
+            content()
         }
     }
 }
@@ -360,12 +579,21 @@ fun DotSegmentTab(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     accentDot: Boolean = false,
-    accentDotColor: Color = DotAccent
+    accentDotColor: Color = DotAccent,
+    useGlassActiveStyle: Boolean = false,
+    activeShape: CornerBasedShape = RoundedCornerShape(12.dp)
 ) {
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) DotSurfaceInteractive else Color.Transparent)
+            .then(
+                if (selected && useGlassActiveStyle) {
+                    Modifier.liquidGlassActivePill(activeShape)
+                } else {
+                    Modifier
+                        .clip(activeShape)
+                        .background(if (selected) DotSurfaceInteractive else Color.Transparent)
+                }
+            )
             .clickable(onClick = onClick)
             .padding(vertical = 8.dp, horizontal = 8.dp),
         horizontalArrangement = Arrangement.Center,

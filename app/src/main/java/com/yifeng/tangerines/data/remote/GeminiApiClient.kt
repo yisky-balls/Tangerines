@@ -26,7 +26,11 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
-class GeminiApiException(message: String, val isNetworkError: Boolean = false) : Exception(message)
+class GeminiApiException(
+    message: String,
+    val isNetworkError: Boolean = false,
+    val isRetryableParseError: Boolean = false
+) : Exception(message)
 
 class GeminiApiClient(
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
@@ -69,6 +73,7 @@ class GeminiApiClient(
 
         var lastError: GeminiApiException? = null
         val retryDelaysMs = longArrayOf(600L, 1400L)
+        var parseRetries = 0
 
         for (attempt in 0..retryDelaysMs.size) {
             val request = Request.Builder()
@@ -91,6 +96,13 @@ class GeminiApiClient(
                     } else {
                         throw ex
                     }
+                }
+            } catch (e: GeminiApiException) {
+                if (e.isRetryableParseError && parseRetries < 1 && attempt < retryDelaysMs.size) {
+                    parseRetries++
+                    lastError = e
+                } else {
+                    throw e
                 }
             } catch (e: IOException) {
                 val ex = GeminiApiException(
@@ -203,7 +215,8 @@ class GeminiApiClient(
         }
         putJsonObject("generationConfig") {
             put("temperature", 0.1)
-            put("maxOutputTokens", 1024)
+            // Do NOT set a low maxOutputTokens cap: Gemini thinking models count
+            // internal thought tokens toward maxOutputTokens, which truncates JSON mid-stream.
             put("responseMimeType", "application/json")
             put("responseSchema", RESPONSE_SCHEMA)
         }
@@ -213,34 +226,62 @@ class GeminiApiClient(
         val root = try {
             TangerinesJson.parseToJsonElement(rawBody).jsonObject
         } catch (_: Exception) {
-            throw GeminiApiException("Risposta JSON non valida da Gemini.")
+            throw GeminiApiException("Risposta JSON non valida da Gemini.", isRetryableParseError = true)
         }
 
-        val text = root["candidates"]
+        val candidate = root["candidates"]
             ?.jsonArray
-            ?.firstOrNull()
-            ?.jsonObject
-            ?.get("content")
+            ?.firstOrNull() as? JsonObject
+            ?: throw GeminiApiException("Nessun contenuto restituito dal modello Gemini.")
+
+        val finishReason = candidate["finishReason"]?.jsonPrimitive?.content
+        val parts = candidate["content"]
             ?.jsonObject
             ?.get("parts")
             ?.jsonArray
-            ?.firstOrNull()
-            ?.jsonObject
-            ?.get("text")
-            ?.jsonPrimitive
-            ?.content
-            ?: throw GeminiApiException("Nessun contenuto restituito dal modello Gemini.")
+            .orEmpty()
 
-        val cleanedJson = text.trim()
+        // Skip thinking summary parts ("thought": true) emitted by Gemini thinking models
+        val answerText = parts.mapNotNull { el ->
+            val obj = el as? JsonObject ?: return@mapNotNull null
+            val isThought = obj["thought"]?.jsonPrimitive?.content.equals("true", ignoreCase = true)
+            if (isThought) null else obj["text"]?.jsonPrimitive?.content
+        }.joinToString("").ifBlank {
+            parts.mapNotNull { el ->
+                (el as? JsonObject)?.get("text")?.jsonPrimitive?.content
+            }.joinToString("")
+        }.ifBlank {
+            val reasonHint = finishReason?.let { " ($it)" }.orEmpty()
+            throw GeminiApiException("Nessun contenuto restituito dal modello Gemini$reasonHint.")
+        }
+
+        var cleanedJson = answerText.trim()
             .removePrefix("```json")
             .removePrefix("```")
             .removeSuffix("```")
             .trim()
 
+        if (!cleanedJson.startsWith("{") || !cleanedJson.endsWith("}")) {
+            val firstBrace = cleanedJson.indexOf('{')
+            val lastBrace = cleanedJson.lastIndexOf('}')
+            if (firstBrace >= 0 && lastBrace > firstBrace) {
+                cleanedJson = cleanedJson.substring(firstBrace, lastBrace + 1)
+            }
+        }
+
         return try {
             TangerinesJson.decodeFromString<LlmTrackerResponse>(cleanedJson)
         } catch (e: Exception) {
-            throw GeminiApiException("Formato risposta strutturata non valido: ${e.message}")
+            if (finishReason == "MAX_TOKENS") {
+                throw GeminiApiException(
+                    "Risposta troncata dal modello (MAX_TOKENS). Riprova tra un attimo.",
+                    isRetryableParseError = true
+                )
+            }
+            throw GeminiApiException(
+                "Formato risposta strutturata non valido: ${e.message}",
+                isRetryableParseError = true
+            )
         }
     }
 

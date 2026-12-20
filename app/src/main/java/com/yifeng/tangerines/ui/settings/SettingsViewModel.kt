@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.yifeng.tangerines.data.local.FoodItemEntity
 import com.yifeng.tangerines.data.prefs.AppSettings
+import com.yifeng.tangerines.data.prefs.LiquidGlassStyle
 import com.yifeng.tangerines.data.prefs.SettingsRepository
 import com.yifeng.tangerines.data.prefs.WeightGoalMode
 import com.yifeng.tangerines.data.repository.TrackerRepository
@@ -67,6 +68,12 @@ class SettingsViewModel(
     fun setWeightGoalMode(mode: WeightGoalMode) {
         viewModelScope.launch {
             settingsRepository.setWeightGoalMode(mode)
+        }
+    }
+
+    fun setLiquidGlassStyle(style: LiquidGlassStyle) {
+        viewModelScope.launch {
+            settingsRepository.setLiquidGlassStyle(style)
         }
     }
 

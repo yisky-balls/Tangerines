@@ -14,11 +14,9 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,19 +25,16 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.yifeng.tangerines.data.prefs.AppSettings
 import com.yifeng.tangerines.ui.chat.ChatScreen
 import com.yifeng.tangerines.ui.chat.ChatViewModel
 import com.yifeng.tangerines.ui.chat.QuickLaunchTrigger
@@ -66,13 +62,17 @@ import com.yifeng.tangerines.ui.stats.StatsScreen
 import com.yifeng.tangerines.ui.stats.StatsViewModel
 import com.yifeng.tangerines.ui.theme.DotAccent
 import com.yifeng.tangerines.ui.theme.DotCanvas
-import com.yifeng.tangerines.ui.theme.DotDivider
-import com.yifeng.tangerines.ui.theme.DotSurface
-import com.yifeng.tangerines.ui.theme.DotSurfaceInteractive
 import com.yifeng.tangerines.ui.theme.DotTextPrimary
 import com.yifeng.tangerines.ui.theme.DotTextSecondary
+import com.yifeng.tangerines.ui.theme.LocalLiquidGlassStyle
+import com.yifeng.tangerines.ui.theme.TangerinesDimens
 import com.yifeng.tangerines.ui.theme.TangerinesTheme
+import com.yifeng.tangerines.ui.theme.liquidGlass
+import com.yifeng.tangerines.ui.theme.liquidGlassActivePill
 import com.yifeng.tangerines.widget.WidgetActions
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlinx.coroutines.flow.MutableStateFlow
 
 private enum class AppDestination(
@@ -93,7 +93,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(Color.BLACK)
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
         handleIncomingIntent(intent)
 
@@ -146,57 +146,66 @@ private fun TangerinesRootApp(
     // Nasconde la Bottom Bar quando la tastiera IME è aperta in Chat per massimizzare lo spazio di scrittura
     val isKeyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val showBottomBar = !(destination == AppDestination.CHAT && isKeyboardOpen)
+    val appSettings by app.settingsRepository.settingsFlow.collectAsState(initial = AppSettings())
+    val rootBackdrop = rememberLayerBackdrop {
+        drawRect(DotCanvas)
+        drawContent()
+    }
 
-    Scaffold(
-        containerColor = DotCanvas,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        bottomBar = {
-            if (showBottomBar) {
-                TangerinesBottomNavBar(
-                    current = destination,
-                    onSelect = { destination = it }
-                )
-            }
-        }
-    ) { rootPadding ->
-        val bottomInset = rootPadding.calculateBottomPadding()
+    CompositionLocalProvider(LocalLiquidGlassStyle provides appSettings.liquidGlassStyle) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(bottom = bottomInset)
-                .consumeWindowInsets(PaddingValues(bottom = bottomInset))
+                .background(DotCanvas)
         ) {
-            // ViewModel creati pigramente per tab (restano in cache nello Store dell'Activity):
-            // evita di avviare query Room/DataStore di Stats/FoodDB/Settings al cold launch su Chat.
-            when (destination) {
-                AppDestination.CHAT -> {
-                    val chatViewModel: ChatViewModel = viewModel(
-                        factory = ChatViewModel.Factory(app.trackerRepository, app.settingsRepository)
-                    )
-                    ChatScreen(
-                        viewModel = chatViewModel,
-                        quickLaunchTrigger = pendingTrigger,
-                        onQuickLaunchConsumed = { quickLaunchFlow.value = null },
-                        hasExternalBottomBar = showBottomBar
-                    )
+            // Content layer edge-to-edge: scorre dietro il dock flottante Slim Dark Glass
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .layerBackdrop(rootBackdrop)
+            ) {
+                // ViewModel creati pigramente per tab (restano in cache nello Store dell'Activity):
+                // evita di avviare query Room/DataStore di Stats/FoodDB/Settings al cold launch su Chat.
+                when (destination) {
+                    AppDestination.CHAT -> {
+                        val chatViewModel: ChatViewModel = viewModel(
+                            factory = ChatViewModel.Factory(app.trackerRepository, app.settingsRepository)
+                        )
+                        ChatScreen(
+                            viewModel = chatViewModel,
+                            quickLaunchTrigger = pendingTrigger,
+                            onQuickLaunchConsumed = { quickLaunchFlow.value = null },
+                            hasExternalBottomBar = showBottomBar
+                        )
+                    }
+                    AppDestination.STATS -> {
+                        val statsViewModel: StatsViewModel = viewModel(
+                            factory = StatsViewModel.Factory(app.trackerRepository, app.settingsRepository)
+                        )
+                        StatsScreen(viewModel = statsViewModel)
+                    }
+                    AppDestination.FOOD_DATABASE -> {
+                        val foodDbViewModel: FoodDatabaseViewModel = viewModel(
+                            factory = FoodDatabaseViewModel.Factory(app.trackerRepository)
+                        )
+                        FoodDatabaseScreen(viewModel = foodDbViewModel)
+                    }
+                    AppDestination.SETTINGS -> {
+                        val settingsViewModel: SettingsViewModel = viewModel(
+                            factory = SettingsViewModel.Factory(app, app.settingsRepository, app.trackerRepository)
+                        )
+                        SettingsScreen(viewModel = settingsViewModel)
+                    }
                 }
-                AppDestination.STATS -> {
-                    val statsViewModel: StatsViewModel = viewModel(
-                        factory = StatsViewModel.Factory(app.trackerRepository, app.settingsRepository)
+            }
+
+            if (showBottomBar) {
+                Box(modifier = Modifier.align(Alignment.BottomCenter)) {
+                    TangerinesBottomNavBar(
+                        current = destination,
+                        onSelect = { destination = it },
+                        backdrop = rootBackdrop
                     )
-                    StatsScreen(viewModel = statsViewModel)
-                }
-                AppDestination.FOOD_DATABASE -> {
-                    val foodDbViewModel: FoodDatabaseViewModel = viewModel(
-                        factory = FoodDatabaseViewModel.Factory(app.trackerRepository)
-                    )
-                    FoodDatabaseScreen(viewModel = foodDbViewModel)
-                }
-                AppDestination.SETTINGS -> {
-                    val settingsViewModel: SettingsViewModel = viewModel(
-                        factory = SettingsViewModel.Factory(app, app.settingsRepository, app.trackerRepository)
-                    )
-                    SettingsScreen(viewModel = settingsViewModel)
                 }
             }
         }
@@ -206,66 +215,72 @@ private fun TangerinesRootApp(
 @Composable
 private fun TangerinesBottomNavBar(
     current: AppDestination,
-    onSelect: (AppDestination) -> Unit
+    onSelect: (AppDestination) -> Unit,
+    backdrop: Backdrop
 ) {
-    Surface(
-        color = DotSurface,
-        tonalElevation = 0.dp,
-        modifier = Modifier.fillMaxWidth()
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = TangerinesDimens.ScreenHorizontalPadding, vertical = 8.dp)
     ) {
-        Column(modifier = Modifier.navigationBarsPadding()) {
-            HorizontalDivider(color = DotDivider, thickness = 1.dp)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                AppDestination.entries.forEach { dest ->
-                    val selected = dest == current
-                    val interactionSource = remember { MutableInteractionSource() }
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(
-                                if (selected) DotSurfaceInteractive else androidx.compose.ui.graphics.Color.Transparent
-                            )
-                            .clickable(
-                                interactionSource = interactionSource,
-                                indication = null
-                            ) { onSelect(dest) }
-                            .padding(vertical = 8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Box(contentAlignment = Alignment.TopEnd) {
-                            Icon(
-                                imageVector = dest.icon,
-                                contentDescription = dest.label,
-                                tint = if (selected) DotTextPrimary else DotTextSecondary,
-                                modifier = Modifier.size(21.dp)
-                            )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .liquidGlass(
+                    shape = CircleShape,
+                    backdrop = backdrop
+                )
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AppDestination.entries.forEach { dest ->
+                val selected = dest == current
+                val interactionSource = remember { MutableInteractionSource() }
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .then(
                             if (selected) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(5.dp)
-                                        .clip(CircleShape)
-                                        .background(DotAccent)
-                                )
+                                Modifier.liquidGlassActivePill(CircleShape)
+                            } else {
+                                Modifier.clip(CircleShape)
                             }
-                        }
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            text = dest.label,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontSize = 10.5.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (selected) DotTextPrimary else DotTextSecondary,
-                            maxLines = 1
                         )
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = null
+                        ) { onSelect(dest) }
+                        .padding(vertical = 6.5.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Box(contentAlignment = Alignment.TopEnd) {
+                        Icon(
+                            imageVector = dest.icon,
+                            contentDescription = dest.label,
+                            tint = if (selected) DotTextPrimary else DotTextSecondary,
+                            modifier = Modifier.size(21.dp)
+                        )
+                        if (selected) {
+                            Box(
+                                modifier = Modifier
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(DotAccent)
+                            )
+                        }
                     }
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = dest.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 10.5.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (selected) DotTextPrimary else DotTextSecondary,
+                        maxLines = 1
+                    )
                 }
             }
         }

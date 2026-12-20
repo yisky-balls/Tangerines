@@ -13,10 +13,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -25,7 +27,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -61,6 +65,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -94,6 +99,9 @@ import com.yifeng.tangerines.ui.theme.DotTextSecondary
 import com.yifeng.tangerines.ui.theme.DotActionButton
 import com.yifeng.tangerines.ui.theme.FatAccent
 import com.yifeng.tangerines.ui.theme.TangerinesDimens
+import com.yifeng.tangerines.ui.theme.liquidGlass
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -182,10 +190,23 @@ fun FoodDatabaseScreen(
         }
     }
 
+    val foodBackdrop = rememberLayerBackdrop {
+        drawRect(DotCanvas)
+        drawContent()
+    }
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
     Scaffold(
         containerColor = DotCanvas,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = { SnackbarHost(snackbarHostState) }
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .padding(bottom = TangerinesDimens.FloatingNavBottomClearance)
+            )
+        }
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -224,40 +245,148 @@ fun FoodDatabaseScreen(
                 }
             )
 
-            // Barra ricerca incassata con contatore in Doto
-            OutlinedTextField(
-                value = uiState.query,
-                onValueChange = viewModel::updateQuery,
-                placeholder = {
-                    Text(
-                        "Cerca alimento o alias...",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = DotTextSecondary
-                    )
-                },
-                leadingIcon = {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .layerBackdrop(foodBackdrop),
+                    contentPadding = PaddingValues(
+                        start = TangerinesDimens.ScreenHorizontalPadding,
+                        end = TangerinesDimens.ScreenHorizontalPadding,
+                        top = 66.dp,
+                        bottom = TangerinesDimens.FloatingNavBottomClearance + navBarBottom + 16.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    // Filtri rapidi in stile dot-indicator (scorrono dietro la barra di ricerca glass)
+                    item(key = "food_filter_chips") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(bottom = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FoodFilterMode.entries.forEach { mode ->
+                                DotSelectablePill(
+                                    label = mode.label,
+                                    selected = filterMode == mode,
+                                    onClick = { filterMode = mode }
+                                )
+                            }
+                        }
+                    }
+
+                    if (displayedFoods.isEmpty()) {
+                        item(key = "empty_foods") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 24.dp, vertical = 72.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (uiState.query.isNotBlank()) {
+                                        "Nessun alimento trovato per \"${uiState.query}\"."
+                                    } else {
+                                        "Nessun alimento in questa categoria."
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = DotTextSecondary
+                                )
+                            }
+                        }
+                    } else {
+                        items(displayedFoods, key = { it.id }) { food ->
+                            FoodItemCard(
+                                item = food,
+                                onClick = {
+                                    isCreatingNew = false
+                                    editingFood = food
+                                },
+                                onQuickAdd = {
+                                    viewModel.quickLogFood(food) { msg ->
+                                        scope.launch { snackbarHostState.showSnackbar(msg) }
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+
+                // Barra ricerca flottante Liquid Glass con contatore in Doto
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .padding(
+                            horizontal = TangerinesDimens.ScreenHorizontalPadding,
+                            vertical = 4.dp
+                        )
+                        .liquidGlass(
+                            shape = CircleShape,
+                            backdrop = foodBackdrop,
+                            elevatedBorder = uiState.query.isNotEmpty()
+                        )
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Icon(
                         Icons.Rounded.Search,
                         contentDescription = null,
                         tint = DotTextSecondary,
                         modifier = Modifier.size(19.dp)
                     )
-                },
-                trailingIcon = {
+                    Spacer(Modifier.width(10.dp))
+                    BasicTextField(
+                        value = uiState.query,
+                        onValueChange = viewModel::updateQuery,
+                        singleLine = true,
+                        cursorBrush = SolidColor(DotAccent),
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = DotTextPrimary),
+                        decorationBox = { innerTextField ->
+                            Box(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                if (uiState.query.isEmpty()) {
+                                    Text(
+                                        text = "Cerca alimento o alias...",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = DotTextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                innerTextField()
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(8.dp))
                     if (uiState.query.isNotEmpty()) {
-                        IconButton(onClick = { viewModel.updateQuery("") }) {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .clickable { viewModel.updateQuery("") },
+                            contentAlignment = Alignment.Center
+                        ) {
                             Icon(
                                 Icons.Rounded.Close,
                                 contentDescription = "Pulisci ricerca",
                                 tint = DotTextSecondary,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(17.dp)
                             )
                         }
                     } else {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = DotSurfaceElevated,
-                            modifier = Modifier.padding(end = 10.dp)
+                            color = DotSurfaceElevated
                         ) {
                             Text(
                                 text = "${displayedFoods.size}",
@@ -268,84 +397,6 @@ fun FoodDatabaseScreen(
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                             )
                         }
-                    }
-                },
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodyMedium.copy(color = DotTextPrimary),
-                shape = RoundedCornerShape(18.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = DotSurfaceRaised,
-                    unfocusedContainerColor = DotSurfaceRaised,
-                    focusedBorderColor = DotOutline,
-                    unfocusedBorderColor = DotDivider,
-                    focusedTextColor = DotTextPrimary,
-                    unfocusedTextColor = DotTextPrimary,
-                    cursorColor = DotAccent
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = TangerinesDimens.ScreenHorizontalPadding, vertical = 4.dp)
-            )
-
-            // Filtri rapidi in stile dot-indicator
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = TangerinesDimens.ScreenHorizontalPadding, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                FoodFilterMode.entries.forEach { mode ->
-                    DotSelectablePill(
-                        label = mode.label,
-                        selected = filterMode == mode,
-                        onClick = { filterMode = mode }
-                    )
-                }
-            }
-
-            if (displayedFoods.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = if (uiState.query.isNotBlank()) {
-                            "Nessun alimento trovato per \"${uiState.query}\"."
-                        } else {
-                            "Nessun alimento in questa categoria."
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = DotTextSecondary
-                    )
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(
-                        start = TangerinesDimens.ScreenHorizontalPadding,
-                        end = TangerinesDimens.ScreenHorizontalPadding,
-                        top = 4.dp,
-                        bottom = 24.dp
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(displayedFoods, key = { it.id }) { food ->
-                        FoodItemCard(
-                            item = food,
-                            onClick = {
-                                isCreatingNew = false
-                                editingFood = food
-                            },
-                            onQuickAdd = {
-                                viewModel.quickLogFood(food) { msg ->
-                                    scope.launch { snackbarHostState.showSnackbar(msg) }
-                                }
-                            }
-                        )
                     }
                 }
             }

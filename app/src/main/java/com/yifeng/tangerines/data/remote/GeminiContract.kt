@@ -9,6 +9,7 @@ val TangerinesJson: Json = Json {
     isLenient = true
     encodeDefaults = true
     explicitNulls = false
+    coerceInputValues = true
 }
 
 object TrackerAction {

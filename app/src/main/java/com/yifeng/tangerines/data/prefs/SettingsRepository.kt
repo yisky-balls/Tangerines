@@ -27,6 +27,33 @@ enum class WeightGoalMode(val label: String) {
     }
 }
 
+enum class LiquidGlassStyle(
+    val label: String,
+    val shortLabel: String,
+    val description: String
+) {
+    DEEP_OBSIDIAN(
+        label = "Deep Obsidian",
+        shortLabel = "Obsidian",
+        description = "Vetro scuro profondo e discreto, riflesso sul bordo ultra-sottile."
+    ),
+    IOS_REGULAR(
+        label = "iOS 26 Regular",
+        shortLabel = "Regular",
+        description = "Bilanciato tra trasparenza fumé e leggibilità su sfondo OLED."
+    ),
+    IOS_CLEAR(
+        label = "iOS 26 Clear",
+        shortLabel = "Clear",
+        description = "Più trasparente e ottico, lascia trasparire bene il contenuto dietro."
+    );
+
+    companion object {
+        fun fromStored(raw: String?): LiquidGlassStyle =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: DEEP_OBSIDIAN
+    }
+}
+
 data class AppSettings(
     val geminiApiKey: String = "",
     val geminiModel: String = DEFAULT_GEMINI_MODEL,
@@ -41,7 +68,8 @@ data class AppSettings(
     val widgetBannerDismissed: Boolean = false,
     val starterSeeded: Boolean = false,
     val quickCounterFoodId: String? = null,
-    val weightGoalMode: WeightGoalMode = WeightGoalMode.BULK
+    val weightGoalMode: WeightGoalMode = WeightGoalMode.BULK,
+    val liquidGlassStyle: LiquidGlassStyle = LiquidGlassStyle.DEEP_OBSIDIAN
 ) {
     val hasGeminiKey: Boolean get() = geminiApiKey.isNotBlank()
     val hasSheetsEndpoint: Boolean get() = sheetsEndpointUrl.isNotBlank()
@@ -74,6 +102,7 @@ class SettingsRepository(private val context: Context) {
         val STARTER_SEEDED = booleanPreferencesKey("starter_seeded")
         val QUICK_COUNTER_FOOD_ID = stringPreferencesKey("quick_counter_food_id")
         val WEIGHT_GOAL_MODE = stringPreferencesKey("weight_goal_mode")
+        val LIQUID_GLASS_STYLE = stringPreferencesKey("liquid_glass_style")
     }
 
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
@@ -92,7 +121,8 @@ class SettingsRepository(private val context: Context) {
             widgetBannerDismissed = prefs[Keys.WIDGET_BANNER_DISMISSED] ?: false,
             starterSeeded = prefs[Keys.STARTER_SEEDED] ?: false,
             quickCounterFoodId = prefs[Keys.QUICK_COUNTER_FOOD_ID]?.takeIf { it.isNotBlank() },
-            weightGoalMode = WeightGoalMode.fromStored(prefs[Keys.WEIGHT_GOAL_MODE])
+            weightGoalMode = WeightGoalMode.fromStored(prefs[Keys.WEIGHT_GOAL_MODE]),
+            liquidGlassStyle = LiquidGlassStyle.fromStored(prefs[Keys.LIQUID_GLASS_STYLE])
         )
     }
 
@@ -155,6 +185,12 @@ class SettingsRepository(private val context: Context) {
     suspend fun setWeightGoalMode(mode: WeightGoalMode) {
         context.settingsDataStore.edit { prefs ->
             prefs[Keys.WEIGHT_GOAL_MODE] = mode.name
+        }
+    }
+
+    suspend fun setLiquidGlassStyle(style: LiquidGlassStyle) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[Keys.LIQUID_GLASS_STYLE] = style.name
         }
     }
 

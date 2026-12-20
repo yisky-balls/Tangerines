@@ -19,10 +19,13 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -92,12 +95,15 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -136,15 +142,21 @@ import com.yifeng.tangerines.ui.theme.DotSurfaceRaised
 import com.yifeng.tangerines.ui.theme.DotTextPrimary
 import com.yifeng.tangerines.ui.theme.DotTextSecondary
 import com.yifeng.tangerines.ui.theme.FatAccent
+import com.yifeng.tangerines.ui.theme.LiquidGlassTone
 import com.yifeng.tangerines.ui.theme.SourceDbGreen
 import com.yifeng.tangerines.ui.theme.SourceDbGreenBg
 import com.yifeng.tangerines.ui.theme.SourceEstAmber
 import com.yifeng.tangerines.ui.theme.SourceEstAmberBg
 import com.yifeng.tangerines.ui.theme.TangerinesDimens
 import com.yifeng.tangerines.ui.theme.TangerinesTheme
+import com.yifeng.tangerines.ui.theme.liquidGlass
+import com.yifeng.tangerines.ui.theme.liquidGlassActivePill
 import com.yifeng.tangerines.util.ImageLabelHelper
 import com.yifeng.tangerines.util.VoiceDictationController
 import com.yifeng.tangerines.widget.TangerinesWidgetUpdater
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -309,12 +321,27 @@ fun ChatScreen(
         }
     }
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        containerColor = DotCanvas,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
+    val chatBackdrop = rememberLayerBackdrop {
+        drawRect(DotCanvas)
+        drawContent()
+    }
+    val density = LocalDensity.current
+    var composerOverlayHeightPx by remember { mutableIntStateOf(0) }
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val measuredOverlayDp = with(density) { composerOverlayHeightPx.toDp() }
+    val fallbackClearance = if (hasExternalBottomBar) {
+        TangerinesDimens.FloatingNavBottomClearance + navBarBottom + 76.dp
+    } else {
+        84.dp
+    }
+    val feedBottomPadding = if (measuredOverlayDp > 0.dp) measuredOverlayDp + 10.dp else fallbackClearance
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(DotCanvas)
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
             DailySummaryTopBar(
                 dateLabel = uiState.dateLabel,
                 isToday = uiState.isToday,
@@ -341,41 +368,7 @@ fun ChatScreen(
                     }
                 }
             )
-        },
-        bottomBar = {
-            ChatInputBar(
-                text = inputText,
-                onTextChange = { inputText = it },
-                pendingPhotoPath = pendingPhotoPath,
-                onClearPhoto = { pendingPhotoPath = null },
-                isListening = voiceState.isListening,
-                partialVoiceText = voiceState.partialText,
-                voiceRmsLevel = voiceState.rmsNormalized,
-                queuedItems = uiState.queuedItems,
-                onCancelQueued = viewModel::cancelQueuedItem,
-                hasExternalBottomBar = hasExternalBottomBar,
-                onMicClick = {
-                    if (voiceState.isListening) voiceController.stopListening() else startVoiceDictation()
-                },
-                onCancelVoice = { voiceController.cancelListening() },
-                onCameraClick = { showPhotoSourceDialog = true },
-                onSendClick = {
-                    val toSend = inputText.trim()
-                    val photo = pendingPhotoPath
-                    if (toSend.isNotBlank() || photo != null) {
-                        inputText = ""
-                        pendingPhotoPath = null
-                        viewModel.sendMessage(toSend, photo)
-                    }
-                }
-            )
-        }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
+
             if (installedWidgetCount == 0 && !uiState.settings.widgetBannerDismissed) {
                 WidgetFirstPinBanner(
                     onPinClick = {
@@ -393,81 +386,131 @@ fun ChatScreen(
                 )
             }
 
-            when (viewMode) {
-                ChatViewMode.TODAY_OVERVIEW -> {
-                    TodayFoodOverviewList(
-                        dateLabel = uiState.dateLabel,
-                        isToday = uiState.isToday,
-                        activeLogs = uiState.activeLogs,
-                        totalDayKcal = uiState.totals.kcal,
-                        dayWeightKg = uiState.dayWeightKg,
-                        queuedCount = uiState.queuedItems.size,
-                        onItemTap = viewModel::openEditLog,
-                        onSuggestionClick = { suggestion ->
-                            viewModel.sendMessage(suggestion)
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                    )
-                }
-
-                ChatViewMode.CHAT -> {
-                    if (uiState.entries.isEmpty() && uiState.queuedItems.isEmpty()) {
-                        EmptyChatDayState(
+            // Content layer scorre dietro la composer bar flottante Liquid Glass (e il dock inferiore)
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .layerBackdrop(chatBackdrop)
+            ) {
+                when (viewMode) {
+                    ChatViewMode.TODAY_OVERVIEW -> {
+                        TodayFoodOverviewList(
+                            dateLabel = uiState.dateLabel,
                             isToday = uiState.isToday,
-                            hasGeminiKey = uiState.settings.hasGeminiKey,
+                            activeLogs = uiState.activeLogs,
+                            totalDayKcal = uiState.totals.kcal,
+                            dayWeightKg = uiState.dayWeightKg,
+                            queuedCount = uiState.queuedItems.size,
+                            onItemTap = viewModel::openEditLog,
                             onSuggestionClick = { suggestion ->
                                 viewModel.sendMessage(suggestion)
                             },
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
+                            bottomContentPadding = feedBottomPadding,
+                            modifier = Modifier.fillMaxSize()
                         )
-                    } else {
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth(),
-                            contentPadding = PaddingValues(
-                                horizontal = TangerinesDimens.ScreenHorizontalPadding,
-                                vertical = 10.dp
-                            ),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            items(uiState.entries, key = { it.message.id }) { entry ->
-                                if (entry.message.role == ChatRole.USER) {
-                                    UserChatBubble(entry = entry)
-                                } else {
-                                    AssistantMealCard(
-                                        entry = entry,
-                                        onItemTap = viewModel::openEditLog,
-                                        onSaveProposedFood = { proposed ->
-                                            viewModel.saveProposedFood(entry.message.id, proposed)
-                                            scope.launch {
-                                                snackbarHostState.showSnackbar("\"${proposed.name}\" salvato nel FoodDatabase!")
+                    }
+
+                    ChatViewMode.CHAT -> {
+                        if (uiState.entries.isEmpty() && uiState.queuedItems.isEmpty()) {
+                            EmptyChatDayState(
+                                isToday = uiState.isToday,
+                                hasGeminiKey = uiState.settings.hasGeminiKey,
+                                onSuggestionClick = { suggestion ->
+                                    viewModel.sendMessage(suggestion)
+                                },
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(bottom = feedBottomPadding)
+                            )
+                        } else {
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(
+                                    start = TangerinesDimens.ScreenHorizontalPadding,
+                                    end = TangerinesDimens.ScreenHorizontalPadding,
+                                    top = 10.dp,
+                                    bottom = feedBottomPadding
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                items(uiState.entries, key = { it.message.id }) { entry ->
+                                    if (entry.message.role == ChatRole.USER) {
+                                        UserChatBubble(entry = entry)
+                                    } else {
+                                        AssistantMealCard(
+                                            entry = entry,
+                                            onItemTap = viewModel::openEditLog,
+                                            onSaveProposedFood = { proposed ->
+                                                viewModel.saveProposedFood(entry.message.id, proposed)
+                                                scope.launch {
+                                                    snackbarHostState.showSnackbar("\"${proposed.name}\" salvato nel FoodDatabase!")
+                                                }
                                             }
-                                        }
+                                        )
+                                    }
+                                }
+
+                                itemsIndexed(
+                                    items = uiState.queuedItems,
+                                    key = { _, q -> "queue-${q.id}" }
+                                ) { idx, queued ->
+                                    QueuedUserInputBubble(
+                                        item = queued,
+                                        queuePosition = idx + 1,
+                                        onCancel = { viewModel.cancelQueuedItem(queued.id) }
                                     )
                                 }
-                            }
-
-                            itemsIndexed(
-                                items = uiState.queuedItems,
-                                key = { _, q -> "queue-${q.id}" }
-                            ) { idx, queued ->
-                                QueuedUserInputBubble(
-                                    item = queued,
-                                    queuePosition = idx + 1,
-                                    onCancel = { viewModel.cancelQueuedItem(queued.id) }
-                                )
                             }
                         }
                     }
                 }
             }
         }
+
+        // Composer Liquid Glass flottante sopra il feed
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .onSizeChanged { composerOverlayHeightPx = it.height }
+        ) {
+            ChatInputBar(
+                text = inputText,
+                onTextChange = { inputText = it },
+                pendingPhotoPath = pendingPhotoPath,
+                onClearPhoto = { pendingPhotoPath = null },
+                isListening = voiceState.isListening,
+                partialVoiceText = voiceState.partialText,
+                voiceRmsLevel = voiceState.rmsNormalized,
+                queuedItems = uiState.queuedItems,
+                onCancelQueued = viewModel::cancelQueuedItem,
+                hasExternalBottomBar = hasExternalBottomBar,
+                backdrop = chatBackdrop,
+                onMicClick = {
+                    if (voiceState.isListening) voiceController.stopListening() else startVoiceDictation()
+                },
+                onCancelVoice = { voiceController.cancelListening() },
+                onCameraClick = { showPhotoSourceDialog = true },
+                onSendClick = {
+                    val toSend = inputText.trim()
+                    val photo = pendingPhotoPath
+                    if (toSend.isNotBlank() || photo != null) {
+                        inputText = ""
+                        pendingPhotoPath = null
+                        viewModel.sendMessage(toSend, photo)
+                    }
+                }
+            )
+        }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = feedBottomPadding)
+        )
     }
 
     // Bottom sheet modifica rapida grammi / sostituisci alimento / elimina su tap di una riga
@@ -643,7 +686,7 @@ fun DailySummaryTopBar(
             .statusBarsPadding()
             .padding(horizontal = TangerinesDimens.ScreenHorizontalPadding, vertical = 6.dp)
     ) {
-        // Riga 1: Capsula data unificata < • Oggi > + pillola stato Sync con hairline simmetriche
+        // Riga 1: Capsula data unificata < • Oggi > + pillola stato Sync (Solid OLED — Apple HIG: niente vetro su bottoni statici)
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1010,6 +1053,7 @@ private fun TodayFoodOverviewList(
     queuedCount: Int,
     onItemTap: (MealLogEntity) -> Unit,
     onSuggestionClick: (String) -> Unit,
+    bottomContentPadding: Dp = 16.dp,
     modifier: Modifier = Modifier
 ) {
     val numberFmt = remember { NumberFormat.getIntegerInstance(Locale.ITALIAN) }
@@ -1019,7 +1063,7 @@ private fun TodayFoodOverviewList(
             isToday = isToday,
             hasGeminiKey = true,
             onSuggestionClick = onSuggestionClick,
-            modifier = modifier
+            modifier = modifier.padding(bottom = bottomContentPadding)
         )
         return
     }
@@ -1034,8 +1078,10 @@ private fun TodayFoodOverviewList(
     LazyColumn(
         modifier = modifier,
         contentPadding = PaddingValues(
-            horizontal = TangerinesDimens.ScreenHorizontalPadding,
-            vertical = 8.dp
+            start = TangerinesDimens.ScreenHorizontalPadding,
+            end = TangerinesDimens.ScreenHorizontalPadding,
+            top = 8.dp,
+            bottom = bottomContentPadding
         ),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -1771,6 +1817,7 @@ private fun ChatInputBar(
     queuedItems: List<QueuedUserInput>,
     onCancelQueued: (String) -> Unit,
     hasExternalBottomBar: Boolean,
+    backdrop: Backdrop,
     onMicClick: () -> Unit,
     onCancelVoice: () -> Unit,
     onCameraClick: () -> Unit,
@@ -1785,208 +1832,233 @@ private fun ChatInputBar(
         }
     }
 
-    Surface(
-        color = DotCanvas,
-        tonalElevation = 0.dp
+    val insetsModifier = if (hasExternalBottomBar) {
+        Modifier
+            .navigationBarsPadding()
+            .padding(bottom = TangerinesDimens.FloatingNavBottomClearance)
+    } else {
+        Modifier
+            .navigationBarsPadding()
+            .imePadding()
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(insetsModifier)
+            .padding(horizontal = TangerinesDimens.ScreenHorizontalPadding, vertical = 6.dp)
     ) {
-        val insetsModifier = if (hasExternalBottomBar) {
-            Modifier
-        } else {
-            Modifier.navigationBarsPadding().imePadding()
+        // Pillola scaletta live sopra il composer quando ci sono elementi in elaborazione / coda
+        if (queuedItems.isNotEmpty()) {
+            val active = queuedItems.first()
+            val waitingCount = (queuedItems.size - 1).coerceAtLeast(0)
+            val lastCancelable = queuedItems.lastOrNull { it.status == QueuedInputStatus.QUEUED }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
+                    .liquidGlass(
+                        shape = CircleShape,
+                        backdrop = backdrop
+                    )
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(13.dp),
+                        strokeWidth = 1.8.dp,
+                        color = DotPeriwinkle
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (waitingCount > 0) {
+                            "Elaboro \"${active.text}\" · +$waitingCount in coda"
+                        } else {
+                            "Elaboro \"${active.text}\" · puoi già inserire il prossimo"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DotTextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (lastCancelable != null) {
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Annulla",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = DotAccent,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { onCancelQueued(lastCancelable.id) }
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(insetsModifier)
-                .padding(horizontal = TangerinesDimens.ScreenHorizontalPadding, vertical = 8.dp)
-        ) {
-            // Pillola scaletta live sopra il composer quando ci sono elementi in elaborazione / coda
-            if (queuedItems.isNotEmpty()) {
-                val active = queuedItems.first()
-                val waitingCount = (queuedItems.size - 1).coerceAtLeast(0)
-                val lastCancelable = queuedItems.lastOrNull { it.status == QueuedInputStatus.QUEUED }
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = DotSurfaceRaised,
+        if (isListening) {
+            // Recorder inline Liquid Glass cremisi (sobrio, senza bagliori plastificati)
+            val timerText = String.format(Locale.US, "%d:%02d", elapsedSec / 60, elapsedSec % 60)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlass(
+                        shape = RoundedCornerShape(26.dp),
+                        backdrop = backdrop,
+                        tone = LiquidGlassTone.CRIMSON
+                    )
+            ) {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 8.dp)
-                        .border(1.dp, DotDivider, RoundedCornerShape(14.dp))
+                        .padding(start = 10.dp, end = 6.dp, top = 10.dp, bottom = 6.dp)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(13.dp),
-                            strokeWidth = 1.8.dp,
-                            color = DotPeriwinkle
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(DotAccent)
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = if (waitingCount > 0) {
-                                "Elaboro \"${active.text}\" · +$waitingCount in coda"
-                            } else {
-                                "Elaboro \"${active.text}\" · puoi già inserire il prossimo"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = DotTextSecondary,
-                            maxLines = 1,
+                            text = partialVoiceText.ifBlank { "In ascolto... parla liberamente" },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DotTextPrimary,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
-                        if (lastCancelable != null) {
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = "Annulla",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = DotAccent,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { onCancelQueued(lastCancelable.id) }
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(DotCanvas.copy(alpha = 0.45f))
+                                .clickable(onClick = onCancelVoice),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = "Annulla dettatura",
+                                tint = DotTextSecondary,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+
+                        Spacer(Modifier.width(10.dp))
+
+                        LiveVoiceWaveformBars(
+                            rmsLevel = voiceRmsLevel,
+                            tick = elapsedSec,
+                            modifier = Modifier.weight(1f)
+                        )
+
+                        Spacer(Modifier.width(10.dp))
+
+                        Text(
+                            text = timerText,
+                            fontFamily = DotDisplayFont,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            color = DotTextPrimary
+                        )
+
+                        Spacer(Modifier.width(10.dp))
+
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(DotAccent)
+                                .clickable(onClick = onMicClick),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Rounded.Stop,
+                                contentDescription = "Ferma e invia",
+                                tint = DotTextPrimary,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
                 }
             }
-
-            if (isListening) {
-                // Il composer si trasforma in un recorder inline bordato di rosso
-                val timerText = String.format(Locale.US, "%d:%02d", elapsedSec / 60, elapsedSec % 60)
-                Surface(
-                    shape = RoundedCornerShape(26.dp),
-                    color = DotAccentContainer,
+        } else {
+            // Layout Apple iOS 26 Split: bottone Fotocamera circolare separato + capsula input Liquid Glass
+            val canSend = text.isNotBlank() || pendingPhotoPath != null
+            val composerShape = if (pendingPhotoPath != null) RoundedCornerShape(24.dp) else CircleShape
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, DotAccent.copy(alpha = 0.65f), RoundedCornerShape(26.dp))
+                        .size(48.dp)
+                        .liquidGlass(
+                            shape = CircleShape,
+                            backdrop = backdrop,
+                            elevatedBorder = pendingPhotoPath != null
+                        )
+                        .clickable(onClick = onCameraClick),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 10.dp, end = 6.dp, top = 10.dp, bottom = 6.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(DotAccent)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = partialVoiceText.ifBlank { "In ascolto... parla liberamente" },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = DotTextPrimary,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-
-                        Spacer(Modifier.height(8.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(DotCanvas.copy(alpha = 0.45f))
-                                    .clickable(onClick = onCancelVoice),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Close,
-                                    contentDescription = "Annulla dettatura",
-                                    tint = DotTextSecondary,
-                                    modifier = Modifier.size(17.dp)
-                                )
-                            }
-
-                            Spacer(Modifier.width(10.dp))
-
-                            LiveVoiceWaveformBars(
-                                rmsLevel = voiceRmsLevel,
-                                tick = elapsedSec,
-                                modifier = Modifier.weight(1f)
-                            )
-
-                            Spacer(Modifier.width(10.dp))
-
-                            Text(
-                                text = timerText,
-                                fontFamily = DotDisplayFont,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp,
-                                color = DotTextPrimary
-                            )
-
-                            Spacer(Modifier.width(10.dp))
-
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(DotAccent)
-                                    .clickable(onClick = onMicClick),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Stop,
-                                    contentDescription = "Ferma e invia",
-                                    tint = DotTextPrimary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                    }
+                    Icon(
+                        Icons.Rounded.CameraAlt,
+                        contentDescription = "Foto etichetta",
+                        tint = if (pendingPhotoPath != null) DotPeriwinkle else DotTextPrimary,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
-            } else {
-                // Composer unificato in una sola capsula chat (con espansione interna per foto allegata)
-                val canSend = text.isNotBlank() || pendingPhotoPath != null
-                val composerShape = RoundedCornerShape(if (pendingPhotoPath != null) 26.dp else 28.dp)
-                Surface(
-                    shape = composerShape,
-                    color = DotSurfaceRaised,
+
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .border(
-                            width = 1.dp,
-                            color = if (canSend) DotBorderSubtle else DotOutline,
-                            shape = composerShape
+                        .weight(1f)
+                        .liquidGlass(
+                            shape = composerShape,
+                            backdrop = backdrop,
+                            elevatedBorder = canSend
                         )
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(
-                                start = 7.dp,
-                                end = 6.dp,
-                                top = if (pendingPhotoPath != null) 8.dp else 6.dp,
-                                bottom = 6.dp
+                                start = if (pendingPhotoPath != null) 8.dp else 16.dp,
+                                end = 5.dp,
+                                top = if (pendingPhotoPath != null) 8.dp else 4.dp,
+                                bottom = 4.dp
                             )
                     ) {
                         if (pendingPhotoPath != null) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 3.dp)
+                                    .padding(end = 3.dp)
                                     .clip(RoundedCornerShape(16.dp))
-                                    .background(DotSurfaceElevated)
+                                    .background(Color.White.copy(alpha = 0.06f))
                                     .padding(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Box(modifier = Modifier.size(48.dp)) {
+                                Box(modifier = Modifier.size(46.dp)) {
                                     LocalThumbnailImage(
                                         path = pendingPhotoPath,
                                         modifier = Modifier
@@ -2022,7 +2094,7 @@ private fun ChatInputBar(
                                         )
                                         Spacer(Modifier.width(6.dp))
                                         Text(
-                                            text = "Etichetta nutrizionale allegata",
+                                            text = "Etichetta allegata",
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.SemiBold,
                                             color = DotTextPrimary
@@ -2030,37 +2102,22 @@ private fun ChatInputBar(
                                     }
                                     Spacer(Modifier.height(2.dp))
                                     Text(
-                                        text = "Invia così o aggiungi i grammi (es. 40g)",
+                                        text = "Invia così o aggiungi grammi",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = DotTextSecondary
                                     )
                                 }
                             }
-                            Spacer(Modifier.height(6.dp))
+                            Spacer(Modifier.height(4.dp))
                         }
 
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 40.dp)
+                                .padding(start = if (pendingPhotoPath != null) 8.dp else 0.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(DotSurfaceElevated)
-                                    .clickable(onClick = onCameraClick),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    Icons.Rounded.CameraAlt,
-                                    contentDescription = "Foto etichetta",
-                                    tint = if (pendingPhotoPath != null) DotPeriwinkle else DotTextPrimary,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
-
-                            Spacer(Modifier.width(10.dp))
-
                             BasicTextField(
                                 value = text,
                                 onValueChange = onTextChange,
@@ -2097,7 +2154,7 @@ private fun ChatInputBar(
                                 Spacer(Modifier.width(4.dp))
                                 Box(
                                     modifier = Modifier
-                                        .size(34.dp)
+                                        .size(32.dp)
                                         .clip(CircleShape)
                                         .clickable(onClick = onMicClick),
                                     contentAlignment = Alignment.Center
@@ -2112,7 +2169,7 @@ private fun ChatInputBar(
                                 Spacer(Modifier.width(4.dp))
                                 Box(
                                     modifier = Modifier
-                                        .size(40.dp)
+                                        .size(38.dp)
                                         .clip(CircleShape)
                                         .background(DotAccent)
                                         .clickable(onClick = onSendClick),
@@ -2122,14 +2179,14 @@ private fun ChatInputBar(
                                         Icons.Rounded.ArrowUpward,
                                         contentDescription = "Invia",
                                         tint = DotTextPrimary,
-                                        modifier = Modifier.size(20.dp)
+                                        modifier = Modifier.size(19.dp)
                                     )
                                 }
                             } else {
                                 Spacer(Modifier.width(6.dp))
                                 Box(
                                     modifier = Modifier
-                                        .size(40.dp)
+                                        .size(38.dp)
                                         .clip(CircleShape)
                                         .background(DotAccent)
                                         .clickable(onClick = onMicClick),
@@ -2139,7 +2196,7 @@ private fun ChatInputBar(
                                         Icons.Rounded.Mic,
                                         contentDescription = "Dettatura vocale",
                                         tint = DotTextPrimary,
-                                        modifier = Modifier.size(20.dp)
+                                        modifier = Modifier.size(19.dp)
                                     )
                                 }
                             }

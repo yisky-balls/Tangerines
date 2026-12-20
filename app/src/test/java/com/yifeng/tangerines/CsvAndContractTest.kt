@@ -4,15 +4,19 @@ import com.yifeng.tangerines.data.local.FoodSource
 import com.yifeng.tangerines.data.local.MealLogEntity
 import com.yifeng.tangerines.data.local.TangerinesDatabase
 import com.yifeng.tangerines.data.remote.GeminiApiClient
+import com.yifeng.tangerines.data.remote.GeminiApiException
 import com.yifeng.tangerines.data.remote.SheetsSyncClient
 import com.yifeng.tangerines.data.remote.SheetsSyncOperation
 import com.yifeng.tangerines.data.remote.SheetsSyncRequest
 import com.yifeng.tangerines.data.remote.TrackerAction
 import com.yifeng.tangerines.domain.CsvFoodCodec
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 class CsvAndContractTest {
@@ -172,5 +176,81 @@ class CsvAndContractTest {
         assertTrue(json.contains("\"op\":\"UPSERT\""))
         assertTrue(json.contains("\"log_id\":\"uuid-1\""))
         assertTrue(json.contains("\"token\":\"secret123\""))
+    }
+
+    @Test
+    fun geminiRequestDoesNotCapMaxOutputTokensForThinkingModels() {
+        val client = GeminiApiClient()
+        val body = client.buildRequestBodyJson(
+            systemInstruction = "test",
+            promptText = "200g pasta",
+            imageBase64Jpeg = null
+        )
+        val genConfig = body["generationConfig"]?.jsonObject
+        assertNotNull(genConfig)
+        assertFalse(
+            "maxOutputTokens must not be capped low for Gemini thinking models",
+            genConfig!!.containsKey("maxOutputTokens")
+        )
+    }
+
+    @Test
+    fun geminiResponseExtractionSkipsThoughtPartsAndCoercesNullDefaults() {
+        val client = GeminiApiClient()
+        val rawWithThoughts = """
+            {
+              "candidates": [
+                {
+                  "finishReason": "STOP",
+                  "content": {
+                    "parts": [
+                      {
+                        "thought": true,
+                        "text": "Thinking about 200g passata con tonno and 200g pollo..."
+                      },
+                      {
+                        "text": "{\"action\":\"ADD\",\"target_log_id\":null,\"items\":[{\"name\":\"Petto di pollo\",\"grams\":200,\"kcal\":220,\"protein\":46.2,\"carbs\":0,\"fat\":2.4,\"source\":\"database\",\"db_food_name\":\"Petto di pollo\"}],\"reply\":null}"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = client.extractAndParseResponse(rawWithThoughts)
+        assertEquals(TrackerAction.ADD, parsed.action)
+        assertEquals(1, parsed.items.size)
+        assertEquals("Petto di pollo", parsed.items.first().name)
+        assertEquals("", parsed.reply)
+    }
+
+    @Test
+    fun geminiResponseExtractionFlagsMaxTokensTruncationAsRetryable() {
+        val client = GeminiApiClient()
+        val truncatedRaw = """
+            {
+              "candidates": [
+                {
+                  "finishReason": "MAX_TOKENS",
+                  "content": {
+                    "parts": [
+                      {
+                        "text": "{\"action\":\"PROPOSE_DB_ITEM\",\"items\":[],\"proposed_db_item\":{\"name\":\"Pasta\",\"unit_weight_grams\":80},\"target_log_id\":"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+
+        try {
+            client.extractAndParseResponse(truncatedRaw)
+            fail("Expected GeminiApiException on truncated JSON")
+        } catch (e: GeminiApiException) {
+            assertTrue(e.isRetryableParseError)
+            assertTrue(e.message.orEmpty().contains("MAX_TOKENS"))
+        }
     }
 }

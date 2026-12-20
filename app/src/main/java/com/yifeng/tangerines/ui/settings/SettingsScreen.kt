@@ -72,6 +72,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yifeng.tangerines.data.prefs.AppSettings
+import com.yifeng.tangerines.data.prefs.LiquidGlassStyle
 import com.yifeng.tangerines.data.prefs.WeightGoalMode
 import com.yifeng.tangerines.data.remote.AppsScriptTemplate
 import com.yifeng.tangerines.domain.model.DateUtils
@@ -91,6 +92,7 @@ import com.yifeng.tangerines.ui.theme.DotOutline
 import com.yifeng.tangerines.ui.theme.DotPeriwinkle
 import com.yifeng.tangerines.ui.theme.DotScreenHeader
 import com.yifeng.tangerines.ui.theme.DotSectionEyebrow
+import com.yifeng.tangerines.ui.theme.DotSegmentTab
 import com.yifeng.tangerines.ui.theme.DotSelectablePill
 import com.yifeng.tangerines.ui.theme.DotSheetHeader
 import com.yifeng.tangerines.ui.theme.DotSurfaceElevated
@@ -169,7 +171,14 @@ fun SettingsScreen(
     Scaffold(
         containerColor = DotCanvas,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = { SnackbarHost(snackbarHostState) }
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .padding(bottom = TangerinesDimens.FloatingNavBottomClearance)
+            )
+        }
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -239,6 +248,44 @@ fun SettingsScreen(
                         dotColor = if (widgetCount > 0) DotPeriwinkle else DotTextSecondary,
                         modifier = Modifier.weight(1f)
                     )
+                }
+
+                // 0. Aspetto · Stile Liquid Glass (live switch immediato su barra e controlli flottanti)
+                SettingsSectionCard(
+                    title = "Aspetto · Liquid Glass",
+                    trailing = {
+                        Text(
+                            text = uiState.settings.liquidGlassStyle.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = DotPeriwinkle
+                        )
+                    }
+                ) {
+                    Text(
+                        text = uiState.settings.liquidGlassStyle.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DotTextSecondary
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(DotSurfaceElevated)
+                            .border(1.dp, DotDivider, RoundedCornerShape(14.dp))
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        LiquidGlassStyle.entries.forEach { style ->
+                            DotSegmentTab(
+                                label = style.shortLabel,
+                                selected = uiState.settings.liquidGlassStyle == style,
+                                onClick = { viewModel.setLiquidGlassStyle(style) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
                 }
 
                 // 1. Obiettivi Giornalieri con tile Doto 2x2 e selettore Bulk/Cut
@@ -590,7 +637,11 @@ fun SettingsScreen(
                     }
                 }
 
-                Spacer(Modifier.height(20.dp))
+                Spacer(
+                    Modifier
+                        .navigationBarsPadding()
+                        .height(TangerinesDimens.FloatingNavBottomClearance + 16.dp)
+                )
             }
         }
     }
