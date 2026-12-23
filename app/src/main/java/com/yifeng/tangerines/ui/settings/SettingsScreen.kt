@@ -891,10 +891,20 @@ fun SettingsScreen(
                                             style = MaterialTheme.typography.labelLarge,
                                             color = DotTextPrimary
                                         )
+                                        val quickFoodName = uiState.quickCounterCandidates
+                                            .firstOrNull { it.id == uiState.settings.quickCounterFoodId }?.name
+                                            ?: uiState.quickCounterCandidates.firstOrNull()?.name
+                                            ?: "Quick"
                                         Text(
-                                            text = "$deviceLabel · ${uiState.settings.essentialKeyMode.label}",
+                                            text = if (uiState.settings.essentialKeySinglePressQuickAdd) {
+                                                "1 tap: +1 $quickFoodName · Long: Vocale"
+                                            } else {
+                                                "$deviceLabel · ${uiState.settings.essentialKeyMode.label}"
+                                            },
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = DotTextSecondary
+                                            color = DotTextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                     Spacer(Modifier.width(10.dp))
@@ -1037,6 +1047,60 @@ fun SettingsScreen(
                                         dotColor = DotPeriwinkle,
                                         modifier = Modifier.weight(0.9f)
                                     )
+                                }
+
+                                Spacer(Modifier.height(10.dp))
+
+                                // Toggle Single Press -> Quick +1 (anche a schermo spento)
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = DotSurfaceElevated,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .border(1.dp, DotDivider, RoundedCornerShape(14.dp))
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Pressione singola · Quick +1",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = DotTextPrimary
+                                            )
+                                            Text(
+                                                text = "Registra +1 dell'alimento rapido del widget (anche a schermo spento).",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = DotTextSecondary
+                                            )
+                                        }
+                                        Spacer(Modifier.width(8.dp))
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(11.dp))
+                                                .background(DotSurfaceRaised)
+                                                .padding(3.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            DotMiniSegment(
+                                                label = "ON",
+                                                selected = uiState.settings.essentialKeySinglePressQuickAdd,
+                                                dotColor = SourceDbGreen,
+                                                onClick = { viewModel.setEssentialKeySinglePressQuickAdd(true) }
+                                            )
+                                            DotMiniSegment(
+                                                label = "OFF",
+                                                selected = !uiState.settings.essentialKeySinglePressQuickAdd,
+                                                dotColor = DotTextSecondary,
+                                                onClick = { viewModel.setEssentialKeySinglePressQuickAdd(false) }
+                                            )
+                                        }
+                                    }
                                 }
 
                                 Spacer(Modifier.height(10.dp))

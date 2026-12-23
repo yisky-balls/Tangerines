@@ -102,6 +102,12 @@ class SettingsViewModel(
         }
     }
 
+    fun setEssentialKeySinglePressQuickAdd(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setEssentialKeySinglePressQuickAdd(enabled)
+        }
+    }
+
     fun setGeminiWebSearchEnabled(enabled: Boolean) {
         viewModelScope.launch {
             settingsRepository.setGeminiWebSearchEnabled(enabled)

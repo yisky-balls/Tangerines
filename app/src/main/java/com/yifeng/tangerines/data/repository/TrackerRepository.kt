@@ -63,6 +63,13 @@ sealed interface SendInputOutcome {
     data class Failure(val reason: String) : SendInputOutcome
 }
 
+data class QuickCounterResult(
+    val foodName: String,
+    val grams: Double,
+    val kcal: Double,
+    val todayCount: Int
+)
+
 class TrackerRepository(
     private val context: Context,
     private val database: TangerinesDatabase,
@@ -1124,79 +1131,68 @@ class TrackerRepository(
     }
 
     /**
-     * Incrementa di +1 unità il contatore rapido del widget 4x1 (es. Mandarino, Mela).
-     * Consolida i tap della stessa giornata in un'unica riga di log e un'unica card in chat
-     * per evitare rumore anche con 15-20 tap al giorno.
+     * Registra +1 unità dell'alimento rapido (dal widget 4×1 o da single press Essential Key).
+     * Ogni aggiunta crea una propria voce di log e una propria card separata in Chat con il
+     * timestamp esatto del momento, senza raggruppare elementi simili della stessa giornata.
      */
     suspend fun incrementQuickCounter(
         preferredFoodId: String? = null,
         dateIso: String = DateUtils.todayIso()
-    ) {
-        val food = resolveQuickCounterFood(preferredFoodId) ?: return
+    ): QuickCounterResult? {
+        val food = resolveQuickCounterFood(preferredFoodId) ?: return null
         val unitGrams = food.unitWeightGrams?.takeIf { it > 0.0 } ?: 100.0
-        val counterMsgId = "counter-$dateIso-${food.id}"
+        val msgId = UUID.randomUUID().toString()
         val now = System.currentTimeMillis()
+        val calc = MacroCalculator.calculateFromDatabase(food, unitGrams)
 
-        database.withTransaction {
-            val existing = mealLogDao.getByDateAndMessage(dateIso, counterMsgId)
+        val todayCount = database.withTransaction {
             foodDao.incrementUsage(food.id)
+            mealLogDao.upsert(
+                MealLogEntity(
+                    id = UUID.randomUUID().toString(),
+                    dateIso = dateIso,
+                    timestamp = now,
+                    foodName = calc.resolvedName,
+                    foodItemId = food.id,
+                    grams = calc.grams,
+                    kcal = calc.kcal,
+                    protein = calc.protein,
+                    carbs = calc.carbs,
+                    fat = calc.fat,
+                    source = calc.source,
+                    chatMessageId = msgId,
+                    syncStatus = SyncStatus.PENDING,
+                    isDeleted = false,
+                    updatedAt = now
+                )
+            )
+            chatDao.insert(
+                ChatMessageEntity(
+                    id = msgId,
+                    dateIso = dateIso,
+                    timestamp = now,
+                    role = ChatRole.ASSISTANT,
+                    text = "Aggiunta rapida: 1 × ${calc.resolvedName} (${calc.grams.roundToInt()}g · ${calc.kcal.roundToInt()} kcal).",
+                    actionType = "QUICK_ADD"
+                )
+            )
 
-            if (existing != null) {
-                val newGrams = MacroCalculator.round1(existing.grams + unitGrams)
-                val calc = MacroCalculator.calculateFromDatabase(food, newGrams)
-                val pieces = (newGrams / unitGrams).roundToInt().coerceAtLeast(1)
-                mealLogDao.upsert(
-                    existing.copy(
-                        foodName = calc.resolvedName,
-                        grams = calc.grams,
-                        kcal = calc.kcal,
-                        protein = calc.protein,
-                        carbs = calc.carbs,
-                        fat = calc.fat,
-                        source = calc.source,
-                        syncStatus = SyncStatus.PENDING,
-                        updatedAt = now
-                    )
-                )
-                chatDao.updateMessageText(
-                    messageId = counterMsgId,
-                    text = "Contatore rapido: $pieces × ${calc.resolvedName} (${calc.grams.roundToInt()}g · ${calc.kcal.roundToInt()} kcal).",
-                    timestamp = now
-                )
-            } else {
-                val calc = MacroCalculator.calculateFromDatabase(food, unitGrams)
-                mealLogDao.upsert(
-                    MealLogEntity(
-                        id = UUID.randomUUID().toString(),
-                        dateIso = dateIso,
-                        timestamp = now,
-                        foodName = calc.resolvedName,
-                        foodItemId = food.id,
-                        grams = calc.grams,
-                        kcal = calc.kcal,
-                        protein = calc.protein,
-                        carbs = calc.carbs,
-                        fat = calc.fat,
-                        source = calc.source,
-                        chatMessageId = counterMsgId,
-                        syncStatus = SyncStatus.PENDING,
-                        isDeleted = false,
-                        updatedAt = now
-                    )
-                )
-                chatDao.insert(
-                    ChatMessageEntity(
-                        id = counterMsgId,
-                        dateIso = dateIso,
-                        timestamp = now,
-                        role = ChatRole.ASSISTANT,
-                        text = "Contatore rapido: 1 × ${calc.resolvedName} (${calc.grams.roundToInt()}g · ${calc.kcal.roundToInt()} kcal).",
-                        actionType = "QUICK_ADD"
-                    )
-                )
-            }
+            val activeToday = mealLogDao.getActiveForDate(dateIso)
+            val totalGramsToday = activeToday
+                .filter {
+                    it.foodItemId == food.id ||
+                        MacroCalculator.normalizeText(it.foodName) == MacroCalculator.normalizeText(food.name)
+                }
+                .sumOf { it.grams }
+            if (totalGramsToday > 0.0) (totalGramsToday / unitGrams).roundToInt().coerceAtLeast(1) else 1
         }
         onLogsMutated()
+        return QuickCounterResult(
+            foodName = calc.resolvedName,
+            grams = calc.grams,
+            kcal = calc.kcal,
+            todayCount = todayCount
+        )
     }
 
     suspend fun resolveQuickCounterFood(preferredFoodId: String? = null): FoodItemEntity? {

@@ -1,6 +1,12 @@
 package com.yifeng.tangerines.essential
 
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -9,15 +15,21 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.view.KeyEvent
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import com.yifeng.tangerines.MainActivity
+import com.yifeng.tangerines.R
 import com.yifeng.tangerines.TangerinesApplication
 import com.yifeng.tangerines.data.prefs.AppSettings
 import com.yifeng.tangerines.data.prefs.EssentialKeyMode
+import com.yifeng.tangerines.data.repository.QuickCounterResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 enum class KeyEventSource {
     ACCESSIBILITY,
@@ -26,12 +38,18 @@ enum class KeyEventSource {
 
 /**
  * Macchina a stati unificata per l'Essential Key (condivisa tra AccessibilityService a schermo acceso
- * e Shizuku evdev reader a schermo spento). Evita doppi trigger e gestisce WakeLock + feedback aptico.
+ * e Shizuku evdev reader a schermo spento).
+ * - Pressione singola breve (<280ms): attiva il Quick Counter (+1 alimento rapido dei widget)
+ * - Pressione lunga (>=280ms): registra nota vocale con elaborazione Gemini
  */
 object EssentialKeyController {
 
     private const val LONG_PRESS_THRESHOLD_MS = 280L
+    private const val SINGLE_PRESS_DEBOUNCE_MS = 350L
     private const val KEY_PRESS_WAKELOCK_TIMEOUT_MS = 10_000L
+    private const val QUICK_ADD_WAKELOCK_TIMEOUT_MS = 6_000L
+    private const val CHANNEL_STATUS_ID = "tangerines_essential_status"
+    private const val QUICK_ADD_NOTIFICATION_ID = 4203
 
     // Codici evdev Linux standard da ignorare in modalità "Impara tasto"
     private val IGNORED_LINUX_SCAN_CODES = setOf(
@@ -63,6 +81,8 @@ object EssentialKeyController {
     private val stateLock = Any()
     private var isKeyHeldDown = false
     private var startedRecordingOnThisPress = false
+    private var stoppedRecordingOnThisPress = false
+    private var lastSinglePressTriggeredAtMs = 0L
     private var activePressSource: KeyEventSource? = null
     private var longPressRunnable: Runnable? = null
     private var pressWakeLock: PowerManager.WakeLock? = null
@@ -82,7 +102,8 @@ object EssentialKeyController {
                         essentialKeyEnabled = s.essentialKeyEnabled,
                         essentialKeyScanCode = s.essentialKeyScanCode,
                         essentialKeyMode = s.essentialKeyMode,
-                        essentialKeyShizukuEnabled = s.essentialKeyShizukuEnabled
+                        essentialKeyShizukuEnabled = s.essentialKeyShizukuEnabled,
+                        essentialKeySinglePressQuickAdd = s.essentialKeySinglePressQuickAdd
                     )
                 }
                 .distinctUntilChanged()
@@ -157,6 +178,7 @@ object EssentialKeyController {
 
                 isKeyHeldDown = true
                 startedRecordingOnThisPress = false
+                stoppedRecordingOnThisPress = false
                 activePressSource = source
 
                 // A schermo spento (o via Shizuku), tieni sveglia la CPU durante i 280ms di long-press
@@ -164,10 +186,11 @@ object EssentialKeyController {
                     acquireShortWakeLock(appContext)
                 }
 
-                // In modalità Toggle, una pressione mentre sta già registrando ferma subito
+                // In modalità Toggle, una pressione mentre sta già registrando ferma subito (e non fa quick add)
                 if (settings.essentialKeyMode == EssentialKeyMode.LONG_PRESS_TOGGLE &&
                     EssentialKeyBus.recordingState.value is EssentialRecordingState.Recording
                 ) {
+                    stoppedRecordingOnThisPress = true
                     cancelPendingLongPressLocked()
                     triggerHaptic(appContext, HapticKind.STOP)
                     EssentialVoiceRecorderService.stopAndProcess(appContext)
@@ -199,17 +222,29 @@ object EssentialKeyController {
                     return true
                 }
 
-                val shouldStop = settings.essentialKeyMode == EssentialKeyMode.HOLD_TO_TALK &&
+                val shouldStopRecording = settings.essentialKeyMode == EssentialKeyMode.HOLD_TO_TALK &&
                     startedRecordingOnThisPress
+                val now = System.currentTimeMillis()
+                val shouldTriggerSinglePressQuickAdd = !startedRecordingOnThisPress &&
+                    !stoppedRecordingOnThisPress &&
+                    settings.essentialKeySinglePressQuickAdd &&
+                    (now - lastSinglePressTriggeredAtMs) >= SINGLE_PRESS_DEBOUNCE_MS
+                if (shouldTriggerSinglePressQuickAdd) {
+                    lastSinglePressTriggeredAtMs = now
+                }
 
                 isKeyHeldDown = false
                 startedRecordingOnThisPress = false
+                stoppedRecordingOnThisPress = false
                 activePressSource = null
                 cancelPendingLongPressLocked()
 
-                if (shouldStop) {
+                if (shouldStopRecording) {
                     triggerHaptic(appContext, HapticKind.STOP)
                     EssentialVoiceRecorderService.stopAndProcess(appContext)
+                } else if (shouldTriggerSinglePressQuickAdd) {
+                    triggerHaptic(appContext, HapticKind.CONFIRM)
+                    triggerQuickCounterAsync(appContext)
                 }
                 releaseShortWakeLockLocked()
                 return true
@@ -222,9 +257,71 @@ object EssentialKeyController {
             cancelPendingLongPressLocked()
             isKeyHeldDown = false
             startedRecordingOnThisPress = false
+            stoppedRecordingOnThisPress = false
             activePressSource = null
             releaseShortWakeLockLocked()
         }
+    }
+
+    private fun triggerQuickCounterAsync(appContext: Context) {
+        val app = appContext as? TangerinesApplication ?: return
+        val wl = runCatching {
+            appContext.getSystemService(PowerManager::class.java)
+                ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "tangerines:essential_quick_add")
+                ?.apply {
+                    setReferenceCounted(false)
+                    acquire(QUICK_ADD_WAKELOCK_TIMEOUT_MS)
+                }
+        }.getOrNull()
+
+        scope.launch {
+            try {
+                val result = app.trackerRepository.incrementQuickCounter()
+                if (result != null) {
+                    postQuickAddNotification(appContext, result)
+                }
+            } finally {
+                runCatching {
+                    if (wl != null && wl.isHeld) wl.release()
+                }
+            }
+        }
+    }
+
+    private fun postQuickAddNotification(context: Context, result: QuickCounterResult) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return
+        }
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        if (manager.getNotificationChannel(CHANNEL_STATUS_ID) == null) {
+            val channel = NotificationChannel(
+                CHANNEL_STATUS_ID,
+                "Essential Key · Note vocali",
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "Conferma salvataggio note vocali e aggiunte rapide Essential Key"
+            }
+            manager.createNotificationChannel(channel)
+        }
+        val openAppPending = PendingIntent.getActivity(
+            context,
+            14,
+            Intent(context, MainActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_SINGLE_TOP },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notif = NotificationCompat.Builder(context, CHANNEL_STATUS_ID)
+            .setSmallIcon(R.drawable.ic_mic_shortcut)
+            .setContentTitle("+1 ${result.foodName} (${result.kcal.roundToInt()} kcal)")
+            .setContentText("${result.grams.roundToInt()}g registrato · Oggi ×${result.todayCount}")
+            .setContentIntent(openAppPending)
+            .setSilent(true)
+            .setAutoCancel(true)
+            .build()
+        runCatching { manager.notify(QUICK_ADD_NOTIFICATION_ID, notif) }
     }
 
     private fun cancelPendingLongPressLocked() {

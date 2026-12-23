@@ -94,6 +94,7 @@ data class AppSettings(
     val essentialKeyScanCode: Int = DEFAULT_ESSENTIAL_KEY_SCAN_CODE,
     val essentialKeyMode: EssentialKeyMode = EssentialKeyMode.HOLD_TO_TALK,
     val essentialKeyShizukuEnabled: Boolean = true,
+    val essentialKeySinglePressQuickAdd: Boolean = true,
     val lastHabitAnalysisAt: Long? = null
 ) {
     val hasGeminiKey: Boolean get() = geminiApiKey.isNotBlank()
@@ -135,6 +136,7 @@ class SettingsRepository(private val context: Context) {
         val ESSENTIAL_KEY_SCAN_CODE = intPreferencesKey("essential_key_scan_code")
         val ESSENTIAL_KEY_MODE = stringPreferencesKey("essential_key_mode")
         val ESSENTIAL_KEY_SHIZUKU_ENABLED = booleanPreferencesKey("essential_key_shizuku_enabled")
+        val ESSENTIAL_KEY_SINGLE_PRESS_QUICK_ADD = booleanPreferencesKey("essential_key_single_press_quick_add")
         val LAST_HABIT_ANALYSIS_AT = longPreferencesKey("last_habit_analysis_at")
     }
 
@@ -162,6 +164,7 @@ class SettingsRepository(private val context: Context) {
                 ?: AppSettings.DEFAULT_ESSENTIAL_KEY_SCAN_CODE,
             essentialKeyMode = EssentialKeyMode.fromStored(prefs[Keys.ESSENTIAL_KEY_MODE]),
             essentialKeyShizukuEnabled = prefs[Keys.ESSENTIAL_KEY_SHIZUKU_ENABLED] ?: true,
+            essentialKeySinglePressQuickAdd = prefs[Keys.ESSENTIAL_KEY_SINGLE_PRESS_QUICK_ADD] ?: true,
             lastHabitAnalysisAt = prefs[Keys.LAST_HABIT_ANALYSIS_AT]
         )
     }
@@ -256,6 +259,12 @@ class SettingsRepository(private val context: Context) {
     suspend fun setEssentialKeyShizukuEnabled(enabled: Boolean) {
         context.settingsDataStore.edit { prefs ->
             prefs[Keys.ESSENTIAL_KEY_SHIZUKU_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setEssentialKeySinglePressQuickAdd(enabled: Boolean) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[Keys.ESSENTIAL_KEY_SINGLE_PRESS_QUICK_ADD] = enabled
         }
     }
 

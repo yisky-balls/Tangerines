@@ -6,10 +6,28 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +42,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -55,6 +74,8 @@ import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MonitorWeight
 import androidx.compose.material.icons.rounded.Pause
@@ -89,6 +110,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -98,6 +120,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -201,6 +225,7 @@ fun ChatScreen(
     var inputText by rememberSaveable { mutableStateOf("") }
     var pendingPhotoPath by rememberSaveable { mutableStateOf<String?>(null) }
     var viewMode by rememberSaveable { mutableStateOf(ChatViewMode.CHAT) }
+    var barsExpanded by rememberSaveable { mutableStateOf(false) }
     var showPhotoSourceDialog by remember { mutableStateOf(false) }
     var pendingCameraFile by remember { mutableStateOf<File?>(null) }
     var editingNote by remember { mutableStateOf<PersonalNoteEntity?>(null) }
@@ -313,11 +338,13 @@ fun ChatScreen(
     LaunchedEffect(quickLaunchTrigger) {
         when (quickLaunchTrigger) {
             QuickLaunchTrigger.VOICE -> {
+                barsExpanded = true
                 viewModel.jumpToToday()
                 onQuickLaunchConsumed()
                 startVoiceDictation()
             }
             QuickLaunchTrigger.CAMERA -> {
+                barsExpanded = true
                 viewModel.jumpToToday()
                 onQuickLaunchConsumed()
                 showPhotoSourceDialog = true
@@ -341,15 +368,34 @@ fun ChatScreen(
         drawContent()
     }
     val density = LocalDensity.current
+    val isKeyboardOpen = WindowInsets.ime.getBottom(density) > 0
+    val lockExpanded = isKeyboardOpen ||
+        inputText.isNotBlank() ||
+        pendingPhotoPath != null ||
+        voiceState.isListening
+    val effectiveBarsExpanded = barsExpanded || lockExpanded
+    val latestLockExpanded by rememberUpdatedState(lockExpanded)
+    val dragThresholdPx = with(density) { 28.dp.toPx() }
+
     var composerOverlayHeightPx by remember { mutableIntStateOf(0) }
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val measuredOverlayDp = with(density) { composerOverlayHeightPx.toDp() }
-    val fallbackClearance = if (hasExternalBottomBar) {
+    val fallbackExpandedClearance = if (hasExternalBottomBar) {
         TangerinesDimens.FloatingNavBottomClearance + navBarBottom + 76.dp
     } else {
         84.dp
     }
-    val feedBottomPadding = if (measuredOverlayDp > 0.dp) measuredOverlayDp + 10.dp else fallbackClearance
+    val expandedClearance = if (measuredOverlayDp > 0.dp) measuredOverlayDp + 10.dp else fallbackExpandedClearance
+    val collapsedClearance = if (hasExternalBottomBar) {
+        TangerinesDimens.FloatingNavBottomClearance + navBarBottom + 12.dp
+    } else {
+        16.dp
+    }
+    val feedBottomPadding by animateDpAsState(
+        targetValue = if (effectiveBarsExpanded) expandedClearance else collapsedClearance,
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow),
+        label = "chat_feed_bottom_padding"
+    )
 
     Box(
         modifier = Modifier
@@ -367,6 +413,14 @@ fun ChatScreen(
                 notesCount = uiState.allNotes.size,
                 queuedCount = uiState.queuedItems.size,
                 viewMode = viewMode,
+                expanded = effectiveBarsExpanded,
+                onToggleExpanded = {
+                    if (effectiveBarsExpanded && !lockExpanded) {
+                        barsExpanded = false
+                    } else {
+                        barsExpanded = true
+                    }
+                },
                 onSelectViewMode = { viewMode = it },
                 onPreviousDay = viewModel::previousDay,
                 onNextDay = viewModel::nextDay,
@@ -385,9 +439,12 @@ fun ChatScreen(
                 }
             )
 
-            if (EssentialDeviceSupport.isNothingDevice() &&
-                (essentialRecordingState is EssentialRecordingState.Recording ||
-                    essentialRecordingState is EssentialRecordingState.Processing)
+            AnimatedVisibility(
+                visible = EssentialDeviceSupport.isNothingDevice() &&
+                    (essentialRecordingState is EssentialRecordingState.Recording ||
+                        essentialRecordingState is EssentialRecordingState.Processing),
+                enter = expandVertically(spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(180)),
+                exit = shrinkVertically(spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMedium)) + fadeOut(tween(140))
             ) {
                 EssentialRecordingLiveBanner(
                     state = essentialRecordingState,
@@ -396,7 +453,11 @@ fun ChatScreen(
                 )
             }
 
-            if (installedWidgetCount == 0 && !uiState.settings.widgetBannerDismissed) {
+            AnimatedVisibility(
+                visible = effectiveBarsExpanded && installedWidgetCount == 0 && !uiState.settings.widgetBannerDismissed,
+                enter = expandVertically(spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(180)),
+                exit = shrinkVertically(spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMedium)) + fadeOut(tween(140))
+            ) {
                 WidgetFirstPinBanner(
                     onPinClick = {
                         val requested = TangerinesWidgetUpdater.requestPinWidget(context)
@@ -413,107 +474,161 @@ fun ChatScreen(
                 )
             }
 
-            // Content layer scorre dietro la composer bar flottante Liquid Glass (e il dock inferiore)
+            // Content layer: rileva trascinamento su (collassa) e giù (espande) anche con 0 messaggi
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .pointerInput(dragThresholdPx) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                            var lastX = down.position.x
+                            var lastY = down.position.y
+                            var accumulatedY = 0f
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) break
+                                val dx = change.position.x - lastX
+                                val dy = change.position.y - lastY
+                                lastX = change.position.x
+                                lastY = change.position.y
+                                // Filtra gesti orizzontali: agisce solo quando il trascinamento è verticale
+                                if (kotlin.math.abs(dy) > kotlin.math.abs(dx) * 1.15f && dy != 0f) {
+                                    if ((accumulatedY > 0f && dy < 0f) || (accumulatedY < 0f && dy > 0f)) {
+                                        accumulatedY = 0f
+                                    }
+                                    accumulatedY += dy
+                                    if (accumulatedY >= dragThresholdPx) {
+                                        barsExpanded = true
+                                        accumulatedY = 0f
+                                    } else if (accumulatedY <= -dragThresholdPx) {
+                                        if (!latestLockExpanded) {
+                                            barsExpanded = false
+                                        }
+                                        accumulatedY = 0f
+                                    }
+                                }
+                            }
+                        }
+                    }
                     .layerBackdrop(chatBackdrop)
             ) {
-                when (viewMode) {
-                    ChatViewMode.TODAY_OVERVIEW -> {
-                        TodayFoodOverviewList(
-                            dateLabel = uiState.dateLabel,
-                            isToday = uiState.isToday,
-                            activeLogs = uiState.activeLogs,
-                            totalDayKcal = uiState.totals.kcal,
-                            dayWeightKg = uiState.dayWeightKg,
-                            queuedCount = uiState.queuedItems.size,
-                            onItemTap = viewModel::openEditLog,
-                            onSuggestionClick = { suggestion ->
-                                viewModel.sendMessage(suggestion)
-                            },
-                            bottomContentPadding = feedBottomPadding,
-                            modifier = Modifier.fillMaxSize()
+                AnimatedContent(
+                    targetState = viewMode,
+                    transitionSpec = {
+                        val forward = targetState.ordinal >= initialState.ordinal
+                        val enter = fadeIn(tween(200)) + slideInHorizontally(
+                            animationSpec = tween(220),
+                            initialOffsetX = { if (forward) it / 10 else -it / 10 }
                         )
-                    }
-
-                    ChatViewMode.NOTES -> {
-                        PersonalNotesList(
-                            notes = uiState.allNotes,
-                            playbackState = playbackState,
-                            onTogglePlay = VoiceNoteAudioPlayer::togglePlay,
-                            onTogglePin = viewModel::toggleNotePin,
-                            onEditNote = { editingNote = it },
-                            onDeleteNote = viewModel::deleteNote,
-                            bottomContentPadding = feedBottomPadding,
-                            modifier = Modifier.fillMaxSize()
+                        val exit = fadeOut(tween(150)) + slideOutHorizontally(
+                            animationSpec = tween(180),
+                            targetOffsetX = { if (forward) -it / 12 else it / 12 }
                         )
-                    }
-
-                    ChatViewMode.CHAT -> {
-                        if (uiState.entries.isEmpty() && uiState.queuedItems.isEmpty()) {
-                            EmptyChatDayState(
+                        enter togetherWith exit
+                    },
+                    label = "chat_view_mode_transition"
+                ) { mode ->
+                    when (mode) {
+                        ChatViewMode.TODAY_OVERVIEW -> {
+                            TodayFoodOverviewList(
+                                dateLabel = uiState.dateLabel,
                                 isToday = uiState.isToday,
-                                hasGeminiKey = uiState.settings.hasGeminiKey,
+                                activeLogs = uiState.activeLogs,
+                                totalDayKcal = uiState.totals.kcal,
+                                dayWeightKg = uiState.dayWeightKg,
+                                queuedCount = uiState.queuedItems.size,
+                                onItemTap = viewModel::openEditLog,
                                 onSuggestionClick = { suggestion ->
                                     viewModel.sendMessage(suggestion)
                                 },
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(bottom = feedBottomPadding)
+                                bottomContentPadding = feedBottomPadding,
+                                modifier = Modifier.fillMaxSize()
                             )
-                        } else {
-                            LazyColumn(
-                                state = listState,
-                                modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(
-                                    start = TangerinesDimens.ScreenHorizontalPadding,
-                                    end = TangerinesDimens.ScreenHorizontalPadding,
-                                    top = 10.dp,
-                                    bottom = feedBottomPadding
-                                ),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                items(uiState.entries, key = { it.message.id }) { entry ->
-                                    if (entry.message.role == ChatRole.USER) {
-                                        UserChatBubble(
-                                            entry = entry,
-                                            playbackState = playbackState,
-                                            onTogglePlay = VoiceNoteAudioPlayer::togglePlay,
-                                            onReprocessAudio = {
-                                                viewModel.reprocessVoiceMessage(entry.message.id)
-                                                scope.launch {
-                                                    snackbarHostState.showSnackbar("Invio audio a Gemini...")
-                                                }
-                                            }
-                                        )
-                                    } else {
-                                        AssistantMealCard(
-                                            entry = entry,
-                                            onItemTap = viewModel::openEditLog,
-                                            onNotePinToggle = viewModel::toggleNotePin,
-                                            onNoteEdit = { editingNote = it },
-                                            onNoteDelete = viewModel::deleteNote,
-                                            onSaveProposedFood = { proposed ->
-                                                viewModel.saveProposedFood(entry.message.id, proposed)
-                                                scope.launch {
-                                                    snackbarHostState.showSnackbar("\"${proposed.name}\" salvato nel FoodDatabase!")
-                                                }
-                                            }
-                                        )
-                                    }
-                                }
+                        }
 
-                                itemsIndexed(
-                                    items = uiState.queuedItems,
-                                    key = { _, q -> "queue-${q.id}" }
-                                ) { idx, queued ->
-                                    QueuedUserInputBubble(
-                                        item = queued,
-                                        queuePosition = idx + 1,
-                                        onCancel = { viewModel.cancelQueuedItem(queued.id) }
-                                    )
+                        ChatViewMode.NOTES -> {
+                            PersonalNotesList(
+                                notes = uiState.allNotes,
+                                playbackState = playbackState,
+                                onTogglePlay = VoiceNoteAudioPlayer::togglePlay,
+                                onTogglePin = viewModel::toggleNotePin,
+                                onEditNote = { editingNote = it },
+                                onDeleteNote = viewModel::deleteNote,
+                                bottomContentPadding = feedBottomPadding,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+
+                        ChatViewMode.CHAT -> {
+                            if (uiState.entries.isEmpty() && uiState.queuedItems.isEmpty()) {
+                                EmptyChatDayState(
+                                    isToday = uiState.isToday,
+                                    hasGeminiKey = uiState.settings.hasGeminiKey,
+                                    onSuggestionClick = { suggestion ->
+                                        viewModel.sendMessage(suggestion)
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(bottom = feedBottomPadding)
+                                )
+                            } else {
+                                LazyColumn(
+                                    state = listState,
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(
+                                        start = TangerinesDimens.ScreenHorizontalPadding,
+                                        end = TangerinesDimens.ScreenHorizontalPadding,
+                                        top = 10.dp,
+                                        bottom = feedBottomPadding
+                                    ),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    items(uiState.entries, key = { it.message.id }) { entry ->
+                                        Box(modifier = Modifier.animateItem()) {
+                                            if (entry.message.role == ChatRole.USER) {
+                                                UserChatBubble(
+                                                    entry = entry,
+                                                    playbackState = playbackState,
+                                                    onTogglePlay = VoiceNoteAudioPlayer::togglePlay,
+                                                    onReprocessAudio = {
+                                                        viewModel.reprocessVoiceMessage(entry.message.id)
+                                                        scope.launch {
+                                                            snackbarHostState.showSnackbar("Invio audio a Gemini...")
+                                                        }
+                                                    }
+                                                )
+                                            } else {
+                                                AssistantMealCard(
+                                                    entry = entry,
+                                                    onItemTap = viewModel::openEditLog,
+                                                    onNotePinToggle = viewModel::toggleNotePin,
+                                                    onNoteEdit = { editingNote = it },
+                                                    onNoteDelete = viewModel::deleteNote,
+                                                    onSaveProposedFood = { proposed ->
+                                                        viewModel.saveProposedFood(entry.message.id, proposed)
+                                                        scope.launch {
+                                                            snackbarHostState.showSnackbar("\"${proposed.name}\" salvato nel FoodDatabase!")
+                                                        }
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    itemsIndexed(
+                                        items = uiState.queuedItems,
+                                        key = { _, q -> "queue-${q.id}" }
+                                    ) { idx, queued ->
+                                        Box(modifier = Modifier.animateItem()) {
+                                            QueuedUserInputBubble(
+                                                item = queued,
+                                                queuePosition = idx + 1,
+                                                onCancel = { viewModel.cancelQueuedItem(queued.id) }
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -522,40 +637,54 @@ fun ChatScreen(
             }
         }
 
-        // Composer Liquid Glass flottante sopra il feed
-        Box(
+        // Composer Liquid Glass flottante sopra il feed: collassa su drag UP lasciando la Main Bar attiva
+        AnimatedVisibility(
+            visible = effectiveBarsExpanded,
+            enter = slideInVertically(
+                animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow),
+                initialOffsetY = { it }
+            ) + fadeIn(tween(180)),
+            exit = slideOutVertically(
+                animationSpec = spring(dampingRatio = 0.92f, stiffness = Spring.StiffnessMedium),
+                targetOffsetY = { it }
+            ) + fadeOut(tween(140)),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .onSizeChanged { composerOverlayHeightPx = it.height }
         ) {
-            ChatInputBar(
-                text = inputText,
-                onTextChange = { inputText = it },
-                pendingPhotoPath = pendingPhotoPath,
-                onClearPhoto = { pendingPhotoPath = null },
-                isListening = voiceState.isListening,
-                partialVoiceText = voiceState.partialText,
-                voiceRmsLevel = voiceState.rmsNormalized,
-                queuedItems = uiState.queuedItems,
-                onCancelQueued = viewModel::cancelQueuedItem,
-                hasExternalBottomBar = hasExternalBottomBar,
-                backdrop = chatBackdrop,
-                onMicClick = {
-                    if (voiceState.isListening) voiceController.stopListening() else startVoiceDictation()
-                },
-                onCancelVoice = { voiceController.cancelListening() },
-                onCameraClick = { showPhotoSourceDialog = true },
-                onSendClick = {
-                    val toSend = inputText.trim()
-                    val photo = pendingPhotoPath
-                    if (toSend.isNotBlank() || photo != null) {
-                        inputText = ""
-                        pendingPhotoPath = null
-                        viewModel.sendMessage(toSend, photo)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onSizeChanged { composerOverlayHeightPx = it.height }
+            ) {
+                ChatInputBar(
+                    text = inputText,
+                    onTextChange = { inputText = it },
+                    pendingPhotoPath = pendingPhotoPath,
+                    onClearPhoto = { pendingPhotoPath = null },
+                    isListening = voiceState.isListening,
+                    partialVoiceText = voiceState.partialText,
+                    voiceRmsLevel = voiceState.rmsNormalized,
+                    queuedItems = uiState.queuedItems,
+                    onCancelQueued = viewModel::cancelQueuedItem,
+                    hasExternalBottomBar = hasExternalBottomBar,
+                    backdrop = chatBackdrop,
+                    onMicClick = {
+                        if (voiceState.isListening) voiceController.stopListening() else startVoiceDictation()
+                    },
+                    onCancelVoice = { voiceController.cancelListening() },
+                    onCameraClick = { showPhotoSourceDialog = true },
+                    onSendClick = {
+                        val toSend = inputText.trim()
+                        val photo = pendingPhotoPath
+                        if (toSend.isNotBlank() || photo != null) {
+                            inputText = ""
+                            pendingPhotoPath = null
+                            viewModel.sendMessage(toSend, photo)
+                        }
                     }
-                }
-            )
+                )
+            }
         }
 
         SnackbarHost(
@@ -740,6 +869,8 @@ fun DailySummaryTopBar(
     notesCount: Int = 0,
     queuedCount: Int,
     viewMode: ChatViewMode,
+    expanded: Boolean = true,
+    onToggleExpanded: () -> Unit = {},
     onSelectViewMode: (ChatViewMode) -> Unit,
     onPreviousDay: () -> Unit,
     onNextDay: () -> Unit,
@@ -755,7 +886,7 @@ fun DailySummaryTopBar(
             .statusBarsPadding()
             .padding(horizontal = TangerinesDimens.ScreenHorizontalPadding, vertical = 6.dp)
     ) {
-        // Riga 1: Capsula data unificata < • Oggi > + pillola stato Sync (Solid OLED — Apple HIG: niente vetro su bottoni statici)
+        // Riga 1: Capsula data unificata < • Oggi > + pillola compatta kcal (quando collassato) oppure Sync + chiudi
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -818,220 +949,307 @@ fun DailySummaryTopBar(
                 }
             }
 
-            val syncIcon = when {
-                !settings.hasSheetsEndpoint -> Icons.Rounded.CloudOff
-                pendingSyncCount > 0 -> Icons.Rounded.CloudQueue
-                else -> Icons.Rounded.CloudDone
-            }
-            val syncTint = when {
-                !settings.hasSheetsEndpoint -> DotTextSecondary.copy(alpha = 0.7f)
-                settings.lastSyncError != null -> DotAccent
-                pendingSyncCount > 0 -> DotPeriwinkle
-                else -> SourceDbGreen
-            }
-            val syncText = when {
-                !settings.hasSheetsEndpoint -> "Locale"
-                settings.lastSyncError != null -> "Errore"
-                pendingSyncCount > 0 -> "$pendingSyncCount"
-                else -> "Sync"
-            }
-
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = DotSurfaceRaised,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(14.dp))
-                    .border(1.dp, DotDivider, RoundedCornerShape(14.dp))
-                    .clickable(onClick = onTriggerSync)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(syncIcon, contentDescription = "Stato sync Sheets", tint = syncTint, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text(
-                        text = syncText,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = syncTint
-                    )
-                }
-            }
-        }
-
-        Spacer(Modifier.height(8.dp))
-
-        // Riga 2: Pannello #1B1B1D 24dp con valori assorbiti e target ENTRAMBI in Doto + 3 barre macro
-        Surface(
-            color = DotSurfaceRaised,
-            shape = RoundedCornerShape(TangerinesDimens.CardCornerRadius),
-            tonalElevation = 0.dp,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 15.dp, vertical = 12.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    val kcalTarget = settings.targetKcal?.takeIf { it > 0 }
-                    if (kcalTarget != null) {
-                        DotRatioMetricValue(
-                            value = numberFmt.format(totals.kcalInt),
-                            target = numberFmt.format(kcalTarget),
-                            unit = "kcal",
-                            valueSize = 28.sp,
-                            targetSize = 17.sp,
-                            valueColor = DotTextPrimary,
-                            targetColor = DotTextSecondary,
-                            unitColor = DotTextSecondary,
-                            gap = 5.dp
-                        )
-                    } else {
-                        DotMetricValue(
-                            value = numberFmt.format(totals.kcalInt),
-                            unit = "kcal",
-                            valueSize = 28.sp,
-                            valueColor = DotTextPrimary,
-                            unitColor = DotTextSecondary,
-                            gap = 5.dp
-                        )
+            AnimatedContent(
+                targetState = expanded,
+                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
+                label = "top_right_pill_transition"
+            ) { isExp ->
+                if (!isExp) {
+                    // Stato collassato: micro-pillola calorie + chevron per espandere con 1 tap o drag giù
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = DotSurfaceRaised,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .border(1.dp, DotDivider, RoundedCornerShape(14.dp))
+                            .clickable(onClick = onToggleExpanded)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = numberFmt.format(totals.kcalInt),
+                                fontFamily = DotDisplayFont,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = DotTextPrimary
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "kcal",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = DotTextSecondary
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.ExpandMore,
+                                contentDescription = "Espandi barre",
+                                tint = DotTextSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                } else {
+                    val syncIcon = when {
+                        !settings.hasSheetsEndpoint -> Icons.Rounded.CloudOff
+                        pendingSyncCount > 0 -> Icons.Rounded.CloudQueue
+                        else -> Icons.Rounded.CloudDone
+                    }
+                    val syncTint = when {
+                        !settings.hasSheetsEndpoint -> DotTextSecondary.copy(alpha = 0.7f)
+                        settings.lastSyncError != null -> DotAccent
+                        pendingSyncCount > 0 -> DotPeriwinkle
+                        else -> SourceDbGreen
+                    }
+                    val syncText = when {
+                        !settings.hasSheetsEndpoint -> "Locale"
+                        settings.lastSyncError != null -> "Errore"
+                        pendingSyncCount > 0 -> "$pendingSyncCount"
+                        else -> "Sync"
                     }
 
-                    kcalTarget?.let { target ->
-                        val diff = totals.kcalInt - target
-                        val isBulk = settings.weightGoalMode == WeightGoalMode.BULK
-                        val badgeColor = when {
-                            diff == 0 -> SourceDbGreen
-                            isBulk && diff in -120..300 -> SourceDbGreen
-                            isBulk && diff < -120 -> DotPeriwinkle
-                            isBulk && diff > 300 -> SourceEstAmber
-                            !isBulk && diff <= 100 -> SourceDbGreen
-                            else -> DotAccent
-                        }
-                        val signText = if (diff >= 0) "+${numberFmt.format(diff)}" else numberFmt.format(diff)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = badgeColor.copy(alpha = 0.16f)
+                            shape = RoundedCornerShape(14.dp),
+                            color = DotSurfaceRaised,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .border(1.dp, DotDivider, RoundedCornerShape(14.dp))
+                                .clickable(onClick = onTriggerSync)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                Icon(syncIcon, contentDescription = "Stato sync Sheets", tint = syncTint, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(5.dp))
                                 Text(
-                                    text = signText,
-                                    fontFamily = DotDisplayFont,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp,
-                                    color = badgeColor,
-                                    modifier = Modifier.alignByBaseline()
-                                )
-                                Spacer(Modifier.width(3.dp))
-                                Text(
-                                    text = "kcal",
+                                    text = syncText,
                                     style = MaterialTheme.typography.labelSmall,
-                                    fontSize = 10.sp,
-                                    color = badgeColor,
-                                    modifier = Modifier.alignByBaseline()
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = syncTint
+                                )
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = DotSurfaceRaised,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .border(1.dp, DotDivider, RoundedCornerShape(14.dp))
+                                .clickable(onClick = onToggleExpanded)
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 9.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ExpandLess,
+                                    contentDescription = "Collassa barre",
+                                    tint = DotTextSecondary,
+                                    modifier = Modifier.size(16.dp)
                                 )
                             }
                         }
                     }
                 }
-
-                settings.targetKcal?.takeIf { it > 0 }?.let { target ->
-                    Spacer(Modifier.height(8.dp))
-                    LinearProgressIndicator(
-                        progress = { (totals.kcal / target.toDouble()).toFloat().coerceIn(0f, 1f) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(4.dp)
-                            .clip(CircleShape),
-                        color = DotPeriwinkle,
-                        trackColor = DotOutline,
-                        gapSize = 0.dp,
-                        drawStopIndicator = {}
-                    )
-                }
-
-                Spacer(Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    MacroColumnCell(
-                        label = "Proteine",
-                        value = totals.proteinInt,
-                        target = settings.targetProtein,
-                        valueColor = DotPeriwinkle,
-                        modifier = Modifier.weight(1f)
-                    )
-                    MacroColumnCell(
-                        label = "Carbo",
-                        value = totals.carbsInt,
-                        target = settings.targetCarbs,
-                        valueColor = DotTextPrimary,
-                        modifier = Modifier.weight(1f)
-                    )
-                    MacroColumnCell(
-                        label = "Grassi",
-                        value = totals.fatInt,
-                        target = settings.targetFat,
-                        valueColor = FatAccent,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
             }
         }
 
-        Spacer(Modifier.height(8.dp))
-
-        // Riga 3: Selettore rapido Chat | Panoramica Oggi (N)
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = DotSurfaceRaised,
-            tonalElevation = 0.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, DotDivider, RoundedCornerShape(16.dp))
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically(
+                animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)
+            ) + fadeIn(tween(200)),
+            exit = shrinkVertically(
+                animationSpec = spring(dampingRatio = 0.92f, stiffness = Spring.StiffnessMedium)
+            ) + fadeOut(tween(140))
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                val chatLabel = if (queuedCount > 0) "Chat · $queuedCount" else "Chat"
-                val overviewLabel = if (isToday) "Oggi ($activeItemCount)" else "Giorno ($activeItemCount)"
-                val notesLabel = if (notesCount > 0) "Note ($notesCount)" else "Note"
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Spacer(Modifier.height(8.dp))
 
-                DotSegmentTab(
-                    label = chatLabel,
-                    selected = viewMode == ChatViewMode.CHAT,
-                    accentDot = queuedCount > 0,
-                    onClick = { onSelectViewMode(ChatViewMode.CHAT) },
-                    modifier = Modifier.weight(1f)
-                )
-                DotSegmentTab(
-                    label = overviewLabel,
-                    selected = viewMode == ChatViewMode.TODAY_OVERVIEW,
-                    accentDot = false,
-                    onClick = { onSelectViewMode(ChatViewMode.TODAY_OVERVIEW) },
-                    modifier = Modifier.weight(1f)
-                )
-                DotSegmentTab(
-                    label = notesLabel,
-                    selected = viewMode == ChatViewMode.NOTES,
-                    accentDot = false,
-                    onClick = { onSelectViewMode(ChatViewMode.NOTES) },
-                    modifier = Modifier.weight(1f)
-                )
+                // Riga 2: Pannello #1B1B1D 24dp con valori assorbiti e target ENTRAMBI in Doto + 3 barre macro
+                Surface(
+                    color = DotSurfaceRaised,
+                    shape = RoundedCornerShape(TangerinesDimens.CardCornerRadius),
+                    tonalElevation = 0.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 15.dp, vertical = 12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            val kcalTarget = settings.targetKcal?.takeIf { it > 0 }
+                            if (kcalTarget != null) {
+                                DotRatioMetricValue(
+                                    value = numberFmt.format(totals.kcalInt),
+                                    target = numberFmt.format(kcalTarget),
+                                    unit = "kcal",
+                                    valueSize = 28.sp,
+                                    targetSize = 17.sp,
+                                    valueColor = DotTextPrimary,
+                                    targetColor = DotTextSecondary,
+                                    unitColor = DotTextSecondary,
+                                    gap = 5.dp
+                                )
+                            } else {
+                                DotMetricValue(
+                                    value = numberFmt.format(totals.kcalInt),
+                                    unit = "kcal",
+                                    valueSize = 28.sp,
+                                    valueColor = DotTextPrimary,
+                                    unitColor = DotTextSecondary,
+                                    gap = 5.dp
+                                )
+                            }
+
+                            kcalTarget?.let { target ->
+                                val diff = totals.kcalInt - target
+                                val isBulk = settings.weightGoalMode == WeightGoalMode.BULK
+                                val badgeColor = when {
+                                    diff == 0 -> SourceDbGreen
+                                    isBulk && diff in -120..300 -> SourceDbGreen
+                                    isBulk && diff < -120 -> DotPeriwinkle
+                                    isBulk && diff > 300 -> SourceEstAmber
+                                    !isBulk && diff <= 100 -> SourceDbGreen
+                                    else -> DotAccent
+                                }
+                                val signText = if (diff >= 0) "+${numberFmt.format(diff)}" else numberFmt.format(diff)
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = badgeColor.copy(alpha = 0.16f)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = signText,
+                                            fontFamily = DotDisplayFont,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.sp,
+                                            color = badgeColor,
+                                            modifier = Modifier.alignByBaseline()
+                                        )
+                                        Spacer(Modifier.width(3.dp))
+                                        Text(
+                                            text = "kcal",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontSize = 10.sp,
+                                            color = badgeColor,
+                                            modifier = Modifier.alignByBaseline()
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        settings.targetKcal?.takeIf { it > 0 }?.let { target ->
+                            Spacer(Modifier.height(8.dp))
+                            val animatedKcalProgress by animateFloatAsState(
+                                targetValue = (totals.kcal / target.toDouble()).toFloat().coerceIn(0f, 1f),
+                                animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow),
+                                label = "kcal_progress"
+                            )
+                            LinearProgressIndicator(
+                                progress = { animatedKcalProgress },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(4.dp)
+                                    .clip(CircleShape),
+                                color = DotPeriwinkle,
+                                trackColor = DotOutline,
+                                gapSize = 0.dp,
+                                drawStopIndicator = {}
+                            )
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            MacroColumnCell(
+                                label = "Proteine",
+                                value = totals.proteinInt,
+                                target = settings.targetProtein,
+                                valueColor = DotPeriwinkle,
+                                modifier = Modifier.weight(1f)
+                            )
+                            MacroColumnCell(
+                                label = "Carbo",
+                                value = totals.carbsInt,
+                                target = settings.targetCarbs,
+                                valueColor = DotTextPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            MacroColumnCell(
+                                label = "Grassi",
+                                value = totals.fatInt,
+                                target = settings.targetFat,
+                                valueColor = FatAccent,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+
+                // Riga 3: Selettore rapido Chat | Panoramica Oggi (N) | Note (M)
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = DotSurfaceRaised,
+                    tonalElevation = 0.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, DotDivider, RoundedCornerShape(16.dp))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        val chatLabel = if (queuedCount > 0) "Chat · $queuedCount" else "Chat"
+                        val overviewLabel = if (isToday) "Oggi ($activeItemCount)" else "Giorno ($activeItemCount)"
+                        val notesLabel = if (notesCount > 0) "Note ($notesCount)" else "Note"
+
+                        DotSegmentTab(
+                            label = chatLabel,
+                            selected = viewMode == ChatViewMode.CHAT,
+                            accentDot = queuedCount > 0,
+                            onClick = { onSelectViewMode(ChatViewMode.CHAT) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        DotSegmentTab(
+                            label = overviewLabel,
+                            selected = viewMode == ChatViewMode.TODAY_OVERVIEW,
+                            accentDot = false,
+                            onClick = { onSelectViewMode(ChatViewMode.TODAY_OVERVIEW) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        DotSegmentTab(
+                            label = notesLabel,
+                            selected = viewMode == ChatViewMode.NOTES,
+                            accentDot = false,
+                            onClick = { onSelectViewMode(ChatViewMode.NOTES) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
             }
         }
     }
@@ -1079,8 +1297,13 @@ private fun MacroColumnCell(
                 gap = 3.dp
             )
             Spacer(Modifier.height(4.dp))
+            val animatedMacroProgress by animateFloatAsState(
+                targetValue = (value.toFloat() / validTarget.toFloat()).coerceIn(0f, 1f),
+                animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow),
+                label = "macro_progress_$label"
+            )
             LinearProgressIndicator(
-                progress = { (value.toFloat() / validTarget.toFloat()).coerceIn(0f, 1f) },
+                progress = { animatedMacroProgress },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(2.5.dp)
@@ -1844,9 +2067,10 @@ private fun AssistantMealCard(
         tonalElevation = 0.dp
     ) {
         Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+            val cardTimestamp = entry.items.firstOrNull()?.timestamp ?: entry.message.timestamp
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.Top
             ) {
                 Text(
                     text = entry.message.text,
@@ -1854,9 +2078,19 @@ private fun AssistantMealCard(
                     color = DotTextPrimary,
                     modifier = Modifier.weight(1f)
                 )
-                if (isOffline) {
-                    Spacer(Modifier.width(6.dp))
-                    SourceChip(label = "LOCAL", bg = DotSurfaceInteractive, fg = DotPeriwinkle)
+                Spacer(Modifier.width(8.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    if (isOffline) {
+                        SourceChip(label = "LOCAL", bg = DotSurfaceInteractive, fg = DotPeriwinkle)
+                    }
+                    Text(
+                        text = DateUtils.formatTime(cardTimestamp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DotTextSecondary
+                    )
                 }
             }
 
@@ -1967,7 +2201,7 @@ private fun MealLogBreakdownRow(
             Spacer(Modifier.height(2.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "${item.grams.roundToInt()}g · ",
+                    text = "${DateUtils.formatTime(item.timestamp)} · ${item.grams.roundToInt()}g · ",
                     style = MaterialTheme.typography.labelSmall,
                     color = DotTextSecondary
                 )
