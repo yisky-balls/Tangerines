@@ -1,6 +1,7 @@
 package com.yifeng.tangerines.data.repository
 
 import android.content.Context
+import android.os.PowerManager
 import androidx.room.withTransaction
 import com.yifeng.tangerines.data.local.ChatMessageEntity
 import com.yifeng.tangerines.data.local.ChatRole
@@ -9,6 +10,7 @@ import com.yifeng.tangerines.data.local.FoodItemEntity
 import com.yifeng.tangerines.data.local.FoodPeriodAggregateRow
 import com.yifeng.tangerines.data.local.FoodSource
 import com.yifeng.tangerines.data.local.MealLogEntity
+import com.yifeng.tangerines.data.local.PersonalNoteEntity
 import com.yifeng.tangerines.data.local.SyncStatus
 import com.yifeng.tangerines.data.local.TangerinesDatabase
 import com.yifeng.tangerines.data.local.WeightEntryEntity
@@ -35,6 +37,7 @@ import com.yifeng.tangerines.domain.model.QueuedInputStatus
 import com.yifeng.tangerines.domain.model.QueuedUserInput
 import com.yifeng.tangerines.sync.SheetsSyncScheduler
 import com.yifeng.tangerines.util.ImageLabelHelper
+import com.yifeng.tangerines.util.VoiceNoteHelper
 import com.yifeng.tangerines.widget.TangerinesWidgetUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -71,10 +74,12 @@ class TrackerRepository(
     private val mealLogDao = database.mealLogDao()
     private val chatDao = database.chatMessageDao()
     private val weightDao = database.weightEntryDao()
+    private val noteDao = database.personalNoteDao()
 
     private val queueScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val inputChannel = Channel<QueuedUserInput>(Channel.UNLIMITED)
     private val canceledQueueIds = ConcurrentHashMap.newKeySet<String>()
+    private val reprocessingMessageIds = ConcurrentHashMap.newKeySet<String>()
     private val _queuedInputs = MutableStateFlow<List<QueuedUserInput>>(emptyList())
     val queuedInputsFlow: StateFlow<List<QueuedUserInput>> = _queuedInputs.asStateFlow()
 
@@ -92,7 +97,9 @@ class TrackerRepository(
                     sendUserInput(
                         dateIso = queued.dateIso,
                         rawText = queued.text,
-                        imagePath = queued.imagePath
+                        imagePath = queued.imagePath,
+                        audioPath = queued.audioPath,
+                        audioDurationMs = queued.audioDurationMs
                     )
                 } catch (_: Throwable) {
                     // Errori gestiti internamente con bolla ERROR da sendUserInput
@@ -120,6 +127,30 @@ class TrackerRepository(
             dateIso = dateIso,
             text = trimmed.ifBlank { "Foto etichetta nutrizionale" },
             imagePath = imagePath,
+            createdAt = System.currentTimeMillis(),
+            status = QueuedInputStatus.QUEUED
+        )
+        _queuedInputs.update { it + item }
+        inputChannel.trySend(item)
+        return item.id
+    }
+
+    /**
+     * Accoda una registrazione vocale AAC/M4A (es. da Essential Key):
+     * il file è già salvato localmente in Tangerines e viene elaborato in sequenza da Gemini.
+     */
+    fun enqueueAudioInput(
+        dateIso: String,
+        audioPath: String,
+        audioDurationMs: Long
+    ): String {
+        val label = "Nota vocale (${VoiceNoteHelper.formatDuration(audioDurationMs)})"
+        val item = QueuedUserInput(
+            id = UUID.randomUUID().toString(),
+            dateIso = dateIso,
+            text = label,
+            audioPath = audioPath,
+            audioDurationMs = audioDurationMs,
             createdAt = System.currentTimeMillis(),
             status = QueuedInputStatus.QUEUED
         )
@@ -188,14 +219,35 @@ class TrackerRepository(
         weightDao.deleteByDate(dateIso)
     }
 
+    fun observeAllNotes(): Flow<List<PersonalNoteEntity>> = noteDao.observeAllActive()
+
+    suspend fun toggleNotePin(noteId: String) {
+        val existing = noteDao.getById(noteId) ?: return
+        noteDao.setPinned(noteId, !existing.isPinned, System.currentTimeMillis())
+    }
+
+    suspend fun updateNote(noteId: String, title: String, body: String, category: String) {
+        val cleanTitle = title.trim().ifBlank { "Appunto" }
+        val cleanBody = body.trim()
+        val cleanCat = category.trim().ifBlank { "Appunto" }
+        noteDao.updateContent(noteId, cleanTitle, cleanBody, cleanCat, System.currentTimeMillis())
+    }
+
+    suspend fun deleteNote(noteId: String) {
+        noteDao.softDelete(noteId, System.currentTimeMillis())
+    }
+
     fun observeChatEntries(dateIso: String): Flow<List<ChatEntryUi>> {
         return combine(
             chatDao.observeForDate(dateIso),
-            mealLogDao.observeActiveForDate(dateIso)
-        ) { messages, logs ->
+            mealLogDao.observeActiveForDate(dateIso),
+            noteDao.observeActiveForDate(dateIso)
+        ) { messages, logs, notes ->
             val logsByMessageId = logs.groupBy { it.chatMessageId }
+            val notesByMessageId = notes.groupBy { it.chatMessageId }
             messages.map { msg ->
                 val attachedLogs = logsByMessageId[msg.id].orEmpty()
+                val attachedNotes = notesByMessageId[msg.id].orEmpty()
                 val proposed = msg.proposedFoodJson?.let { raw ->
                     runCatching {
                         TangerinesJson.decodeFromString<ProposedFoodItem>(raw)
@@ -204,6 +256,7 @@ class TrackerRepository(
                 ChatEntryUi(
                     message = msg,
                     items = attachedLogs,
+                    notes = attachedNotes,
                     proposedFood = proposed
                 )
             }
@@ -212,24 +265,63 @@ class TrackerRepository(
 
     suspend fun getFoodById(id: String): FoodItemEntity? = foodDao.getById(id)
 
+    /**
+     * Rielabora con Gemini una nota vocale già salvata in Chat (es. registrata offline o dopo un errore).
+     * Protetto da deduplicazione per evitare doppie chiamate su tap rapidi ripetuti.
+     */
+    suspend fun reprocessVoiceMessage(messageId: String): SendInputOutcome {
+        if (!reprocessingMessageIds.add(messageId)) return SendInputOutcome.NoOp
+        return try {
+            val msg = chatDao.getById(messageId) ?: return SendInputOutcome.NoOp
+            val audioPath = msg.audioPath ?: return SendInputOutcome.NoOp
+            processSavedAudioMessage(
+                userMessage = msg,
+                dateIso = msg.dateIso,
+                audioPath = audioPath,
+                audioDurationMs = msg.audioDurationMs
+            )
+        } finally {
+            reprocessingMessageIds.remove(messageId)
+        }
+    }
+
     suspend fun sendUserInput(
         dateIso: String,
         rawText: String,
-        imagePath: String? = null
+        imagePath: String? = null,
+        audioPath: String? = null,
+        audioDurationMs: Long? = null
     ): SendInputOutcome {
         val trimmedText = rawText.trim()
-        if (trimmedText.isBlank() && imagePath == null) return SendInputOutcome.NoOp
+        if (trimmedText.isBlank() && imagePath == null && audioPath == null) return SendInputOutcome.NoOp
 
         val now = System.currentTimeMillis()
+        val initialBubbleText = when {
+            audioPath != null -> "Nota vocale (${VoiceNoteHelper.formatDuration(audioDurationMs)})"
+            trimmedText.isNotBlank() -> trimmedText
+            else -> "Foto etichetta nutrizionale"
+        }
         val userMessage = ChatMessageEntity(
             id = UUID.randomUUID().toString(),
             dateIso = dateIso,
             timestamp = now,
             role = ChatRole.USER,
-            text = trimmedText.ifBlank { "Foto etichetta nutrizionale" },
-            imagePath = imagePath
+            text = initialBubbleText,
+            imagePath = imagePath,
+            audioPath = audioPath,
+            audioDurationMs = audioDurationMs
         )
         chatDao.insert(userMessage)
+
+        // 0. Nota vocale audio persistita (Essential Key): invia l'audio direttamente a Gemini multimodale
+        if (audioPath != null) {
+            return processSavedAudioMessage(
+                userMessage = userMessage,
+                dateIso = dateIso,
+                audioPath = audioPath,
+                audioDurationMs = audioDurationMs
+            )
+        }
 
         // 1. Riconoscimento deterministico immediato peso corporeo in chat / voce ("peso 62.8", "64,4 peso", "62,85 kg")
         if (imagePath == null) {
@@ -293,7 +385,8 @@ class TrackerRepository(
                     imageBase64Jpeg = base64,
                     foodDatabase = foods,
                     todayLogs = todayLogs,
-                    recentMessages = recentMessages
+                    recentMessages = recentMessages,
+                    enableWebSearch = settings.geminiWebSearchEnabled
                 )
                 applyParsedResponse(dateIso, parsed, foods, todayLogs, isOffline = false)
             } catch (e: Exception) {
@@ -313,7 +406,8 @@ class TrackerRepository(
                     imageBase64Jpeg = null,
                     foodDatabase = foods,
                     todayLogs = todayLogs,
-                    recentMessages = recentMessages
+                    recentMessages = recentMessages,
+                    enableWebSearch = settings.geminiWebSearchEnabled
                 )
                 return applyParsedResponse(dateIso, parsed, foods, todayLogs, isOffline = false)
             } catch (e: GeminiApiException) {
@@ -350,6 +444,88 @@ class TrackerRepository(
         }
     }
 
+    private suspend fun processSavedAudioMessage(
+        userMessage: ChatMessageEntity,
+        dateIso: String,
+        audioPath: String,
+        audioDurationMs: Long?
+    ): SendInputOutcome {
+        // Mantiene la CPU sveglia durante upload/parsing Gemini anche quando la nota è partita a schermo spento
+        val uploadWakeLock = runCatching {
+            val pm = context.getSystemService(PowerManager::class.java)
+            pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "tangerines:essential_audio_upload")?.apply {
+                setReferenceCounted(false)
+                acquire(90_000L)
+            }
+        }.getOrNull()
+
+        return try {
+            val foods = foodDao.getAll()
+            val todayLogs = mealLogDao.getActiveForDate(dateIso)
+            val recentMessages = chatDao.getRecentForDate(dateIso, limit = 6)
+                .reversed()
+                .filter { it.id != userMessage.id }
+                .takeLast(5)
+            val settings = settingsRepository.getSettings()
+            val online = ImageLabelHelper.isNetworkAvailable(context)
+
+            if (!settings.hasGeminiKey) {
+                val msg = "Audio salvato in Tangerines. Configura la Gemini API key nelle Impostazioni e premi \"Analizza\" per elaborarlo."
+                insertAssistantError(dateIso, msg)
+                return SendInputOutcome.Failure(msg)
+            }
+            if (!online) {
+                val msg = "Audio salvato in Tangerines (sei offline). Appena torna la rete premi \"Analizza\" sulla nota vocale."
+                insertAssistantError(dateIso, msg)
+                return SendInputOutcome.Failure(msg)
+            }
+            val audioBase64 = VoiceNoteHelper.encodeAudioToBase64(audioPath)
+            if (audioBase64 == null) {
+                val msg = "Impossibile leggere il file audio salvato."
+                insertAssistantError(dateIso, msg)
+                return SendInputOutcome.Failure(msg)
+            }
+
+            try {
+                val parsed = geminiApiClient.parseInput(
+                    apiKey = settings.geminiApiKey,
+                    model = settings.geminiModel,
+                    userText = "",
+                    imageBase64Jpeg = null,
+                    foodDatabase = foods,
+                    todayLogs = todayLogs,
+                    recentMessages = recentMessages,
+                    audioBase64 = audioBase64,
+                    audioMimeType = "audio/mp4",
+                    enableWebSearch = settings.geminiWebSearchEnabled
+                )
+                // Aggiorna la bolla utente con la trascrizione fedele mantenendo l'audio allegato
+                parsed.transcript?.trim()?.takeIf { it.isNotBlank() }?.let { transcript ->
+                    chatDao.updateMessageTextKeepTimestamp(userMessage.id, transcript)
+                }
+                applyParsedResponse(
+                    dateIso = dateIso,
+                    response = parsed,
+                    foods = foods,
+                    todayLogs = todayLogs,
+                    isOffline = false,
+                    sourceAudioPath = audioPath,
+                    sourceAudioDurationMs = audioDurationMs
+                )
+            } catch (e: Exception) {
+                val msg = "Audio salvato, ma errore Gemini: ${e.message ?: "riprova con Analizza"}"
+                insertAssistantError(dateIso, msg)
+                SendInputOutcome.Failure(msg)
+            }
+        } finally {
+            runCatching {
+                if (uploadWakeLock != null && uploadWakeLock.isHeld) {
+                    uploadWakeLock.release()
+                }
+            }
+        }
+    }
+
     /**
      * Esegue prima le transazioni Room e genera SEMPRE il testo di conferma a partire
      * dalle entità effettivamente salvate nel DB (Single Source of Truth), rendendo impossibile
@@ -360,7 +536,9 @@ class TrackerRepository(
         response: LlmTrackerResponse,
         foods: List<FoodItemEntity>,
         todayLogs: List<MealLogEntity>,
-        isOffline: Boolean
+        isOffline: Boolean,
+        sourceAudioPath: String? = null,
+        sourceAudioDurationMs: Long? = null
     ): SendInputOutcome {
         val assistantMsgId = UUID.randomUUID().toString()
         val now = System.currentTimeMillis()
@@ -371,6 +549,27 @@ class TrackerRepository(
         val weightConfirmation = response.weightKg
             ?.takeIf { it in 30.0..250.0 }
             ?.let { commitWeightAndBuildConfirmation(dateIso, it) }
+
+        // Eventuale appunto personale estratto (standalone SAVE_NOTE oppure combinato a cibo/peso)
+        val pendingNote = response.note?.takeIf {
+            it.title.isNotBlank() || it.body.isNotBlank()
+        }?.let { n ->
+            PersonalNoteEntity(
+                id = UUID.randomUUID().toString(),
+                dateIso = dateIso,
+                timestamp = now,
+                title = n.title.trim().ifBlank { "Appunto vocale" },
+                body = n.body.trim().ifBlank { response.transcript?.trim().orEmpty() },
+                category = n.category.trim().ifBlank { "Appunto" },
+                tags = n.tags.map { it.trim().lowercase(Locale.ITALIAN) }.filter { it.isNotBlank() }.distinct().joinToString(", "),
+                audioPath = sourceAudioPath,
+                audioDurationMs = sourceAudioDurationMs,
+                chatMessageId = assistantMsgId,
+                isPinned = false,
+                isDeleted = false,
+                updatedAt = now
+            )
+        }
 
         val proposedJson = response.proposedDbItem?.let { p ->
             TangerinesJson.encodeToString(
@@ -651,16 +850,65 @@ class TrackerRepository(
                     outcome = SendInputOutcome.Success(deterministicReply!!)
                 }
 
-                else -> {
-                    deterministicReply = weightConfirmation
-                        ?: response.reply.ifBlank { "Dimmi pure cosa hai mangiato o il tuo peso." }
-                    effectiveActionType = if (weightConfirmation != null) "WEIGHT" else TrackerAction.NO_OP
-                    outcome = if (weightConfirmation != null) {
-                        SendInputOutcome.Success(weightConfirmation)
+                TrackerAction.SAVE_NOTE -> {
+                    if (pendingNote != null) {
+                        noteDao.upsert(pendingNote)
+                        val noteReply = "Appunto salvato (${pendingNote.category}): ${pendingNote.title}."
+                        deterministicReply = listOfNotNull(noteReply, weightConfirmation).joinToString(" ")
+                        effectiveActionType = TrackerAction.SAVE_NOTE
+                        outcome = SendInputOutcome.Success(deterministicReply!!)
                     } else {
-                        SendInputOutcome.NoOp
+                        val fallbackBody = response.transcript?.trim().orEmpty().ifBlank { response.reply.trim() }
+                        if (fallbackBody.isNotBlank()) {
+                            val fallbackNote = PersonalNoteEntity(
+                                id = UUID.randomUUID().toString(),
+                                dateIso = dateIso,
+                                timestamp = now,
+                                title = "Nota personale",
+                                body = fallbackBody,
+                                category = "Appunto",
+                                audioPath = sourceAudioPath,
+                                audioDurationMs = sourceAudioDurationMs,
+                                chatMessageId = assistantMsgId,
+                                updatedAt = now
+                            )
+                            noteDao.upsert(fallbackNote)
+                            deterministicReply = "Appunto salvato."
+                            effectiveActionType = TrackerAction.SAVE_NOTE
+                            outcome = SendInputOutcome.Success("Appunto salvato.")
+                        } else {
+                            deterministicReply = response.reply.ifBlank { "Nota ricevuta." }
+                            effectiveActionType = TrackerAction.NO_OP
+                            outcome = SendInputOutcome.NoOp
+                        }
                     }
                 }
+
+                else -> {
+                    if (pendingNote != null) {
+                        noteDao.upsert(pendingNote)
+                        val noteReply = "Appunto salvato (${pendingNote.category}): ${pendingNote.title}."
+                        deterministicReply = listOfNotNull(weightConfirmation, noteReply).joinToString(" ")
+                        effectiveActionType = TrackerAction.SAVE_NOTE
+                        outcome = SendInputOutcome.Success(deterministicReply!!)
+                    } else {
+                        deterministicReply = weightConfirmation
+                            ?: response.reply.ifBlank { "Dimmi pure cosa hai mangiato, il tuo peso o un appunto da salvare." }
+                        effectiveActionType = if (weightConfirmation != null) "WEIGHT" else TrackerAction.NO_OP
+                        outcome = if (weightConfirmation != null) {
+                            SendInputOutcome.Success(weightConfirmation)
+                        } else {
+                            SendInputOutcome.NoOp
+                        }
+                    }
+                }
+            }
+
+            // Se nella stessa voce/messaggio (es. ADD o LOG_WEIGHT) era presente anche un appunto personale, salvalo atomicamente!
+            if (pendingNote != null && action != TrackerAction.SAVE_NOTE && effectiveActionType != TrackerAction.SAVE_NOTE) {
+                noteDao.upsert(pendingNote)
+                val noteTail = "Appunto salvato: ${pendingNote.title}."
+                deterministicReply = listOfNotNull(deterministicReply?.takeIf { it.isNotBlank() }, noteTail).joinToString(" ")
             }
 
             chatDao.insert(

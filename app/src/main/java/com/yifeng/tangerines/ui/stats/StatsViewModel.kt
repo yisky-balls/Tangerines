@@ -16,12 +16,14 @@ import com.yifeng.tangerines.domain.ProgressInsightsSummary
 import com.yifeng.tangerines.domain.WeightChartPoint
 import com.yifeng.tangerines.domain.WeightSummary
 import com.yifeng.tangerines.domain.model.DateUtils
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -156,7 +158,9 @@ class StatsViewModel(
             dayEvaluation = dayEval,
             settings = settings
         )
-    }.stateIn(
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = StatsUiState()

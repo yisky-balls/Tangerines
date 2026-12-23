@@ -3,6 +3,7 @@ package com.yifeng.tangerines.domain.model
 import com.yifeng.tangerines.data.local.ChatMessageEntity
 import com.yifeng.tangerines.data.local.DailyTotalsRow
 import com.yifeng.tangerines.data.local.MealLogEntity
+import com.yifeng.tangerines.data.local.PersonalNoteEntity
 import kotlinx.serialization.Serializable
 import java.time.Instant
 import java.time.LocalDate
@@ -52,6 +53,7 @@ data class ProposedFoodItem(
 data class ChatEntryUi(
     val message: ChatMessageEntity,
     val items: List<MealLogEntity> = emptyList(),
+    val notes: List<PersonalNoteEntity> = emptyList(),
     val proposedFood: ProposedFoodItem? = null
 ) {
     val mealKcal: Double get() = items.sumOf { it.kcal }

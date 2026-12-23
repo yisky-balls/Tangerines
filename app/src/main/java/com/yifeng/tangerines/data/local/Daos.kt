@@ -66,6 +66,15 @@ interface MealLogDao {
     @Query("SELECT * FROM meal_logs WHERE dateIso = :dateIso AND isDeleted = 0 ORDER BY timestamp ASC")
     suspend fun getActiveForDate(dateIso: String): List<MealLogEntity>
 
+    @Query("SELECT * FROM meal_logs WHERE dateIso >= :cutoffIso AND isDeleted = 0 ORDER BY timestamp ASC")
+    suspend fun getActiveLogsSince(cutoffIso: String): List<MealLogEntity>
+
+    @Query("SELECT * FROM meal_logs WHERE dateIso >= :cutoffIso AND isDeleted = 0 ORDER BY timestamp ASC")
+    fun observeActiveLogsSince(cutoffIso: String): Flow<List<MealLogEntity>>
+
+    @Query("SELECT * FROM meal_logs WHERE isDeleted = 0 ORDER BY timestamp ASC")
+    fun observeAllActiveLogs(): Flow<List<MealLogEntity>>
+
     @Query(
         """
         SELECT SUM(kcal) AS kcal,
@@ -122,6 +131,22 @@ interface MealLogDao {
         """
     )
     fun observeDailySummariesAsc(): Flow<List<DailySummaryPointRow>>
+
+    @Query(
+        """
+        SELECT dateIso,
+               SUM(kcal) AS kcal,
+               SUM(protein) AS protein,
+               SUM(carbs) AS carbs,
+               SUM(fat) AS fat,
+               COUNT(*) AS itemCount
+        FROM meal_logs
+        WHERE isDeleted = 0 AND dateIso >= :cutoffIso
+        GROUP BY dateIso
+        ORDER BY dateIso ASC
+        """
+    )
+    suspend fun getDailySummariesSince(cutoffIso: String): List<DailySummaryPointRow>
 
     @Query(
         """
@@ -218,4 +243,81 @@ interface WeightEntryDao {
 
     @Query("UPDATE weight_entries SET syncStatus = :status WHERE dateIso = :dateIso AND updatedAt = :expectedUpdatedAt")
     suspend fun updateSyncStatusIfUnchanged(dateIso: String, expectedUpdatedAt: Long, status: String)
+}
+
+@Dao
+interface PersonalNoteDao {
+    @Query("SELECT * FROM personal_notes WHERE isDeleted = 0 ORDER BY isPinned DESC, timestamp DESC")
+    fun observeAllActive(): Flow<List<PersonalNoteEntity>>
+
+    @Query("SELECT * FROM personal_notes WHERE dateIso = :dateIso AND isDeleted = 0 ORDER BY timestamp ASC")
+    fun observeActiveForDate(dateIso: String): Flow<List<PersonalNoteEntity>>
+
+    @Query("SELECT * FROM personal_notes WHERE dateIso >= :cutoffIso AND isDeleted = 0 ORDER BY timestamp DESC LIMIT :limit")
+    suspend fun getRecentActiveSince(cutoffIso: String, limit: Int): List<PersonalNoteEntity>
+
+    @Query("SELECT * FROM personal_notes WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): PersonalNoteEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(note: PersonalNoteEntity)
+
+    @Query("UPDATE personal_notes SET isPinned = :pinned, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun setPinned(id: String, pinned: Boolean, updatedAt: Long)
+
+    @Query("UPDATE personal_notes SET title = :title, body = :body, category = :category, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateContent(id: String, title: String, body: String, category: String, updatedAt: Long)
+
+    @Query("UPDATE personal_notes SET isDeleted = 1, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun softDelete(id: String, updatedAt: Long)
+}
+
+@Dao
+interface HabitReportDao {
+    @Query("SELECT * FROM habit_reports ORDER BY generatedAt DESC LIMIT 1")
+    fun observeLatest(): Flow<HabitReportEntity?>
+
+    @Query("SELECT * FROM habit_reports ORDER BY generatedAt DESC LIMIT 1")
+    suspend fun getLatest(): HabitReportEntity?
+
+    @Query("SELECT * FROM habit_reports ORDER BY dateIso DESC, generatedAt DESC LIMIT :limit")
+    fun observeRecent(limit: Int = 30): Flow<List<HabitReportEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(report: HabitReportEntity)
+
+    @Query(
+        """
+        DELETE FROM habit_reports
+        WHERE dateIso NOT IN (
+            SELECT dateIso FROM habit_reports ORDER BY dateIso DESC LIMIT :keepCount
+        )
+        """
+    )
+    suspend fun pruneOlderThan(keepCount: Int = 60)
+}
+
+@Dao
+interface HabitMemoryDao {
+    @Query("SELECT * FROM habit_memories ORDER BY updatedAt DESC")
+    fun observeAll(): Flow<List<HabitMemoryEntity>>
+
+    @Query("SELECT * FROM habit_memories ORDER BY updatedAt DESC")
+    suspend fun getAll(): List<HabitMemoryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(items: List<HabitMemoryEntity>)
+
+    @Query("DELETE FROM habit_memories WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<String>)
+
+    @Query(
+        """
+        DELETE FROM habit_memories
+        WHERE id NOT IN (
+            SELECT id FROM habit_memories ORDER BY updatedAt DESC LIMIT :maxCount
+        )
+        """
+    )
+    suspend fun pruneToMax(maxCount: Int = 30)
 }

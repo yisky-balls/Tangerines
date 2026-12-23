@@ -80,8 +80,35 @@ data class ChatMessageEntity(
     val text: String,
     val actionType: String? = null,
     val imagePath: String? = null,
+    val audioPath: String? = null,
+    val audioDurationMs: Long? = null,
     val proposedFoodJson: String? = null,
     val proposedFoodSaved: Boolean = false
+)
+
+@Entity(
+    tableName = "personal_notes",
+    indices = [
+        Index(value = ["dateIso"]),
+        Index(value = ["chatMessageId"]),
+        Index(value = ["isPinned"])
+    ]
+)
+data class PersonalNoteEntity(
+    @PrimaryKey
+    val id: String = UUID.randomUUID().toString(),
+    val dateIso: String,
+    val timestamp: Long = System.currentTimeMillis(),
+    val title: String,
+    val body: String,
+    val category: String = "Appunto",
+    val tags: String = "",
+    val audioPath: String? = null,
+    val audioDurationMs: Long? = null,
+    val chatMessageId: String? = null,
+    val isPinned: Boolean = false,
+    val isDeleted: Boolean = false,
+    val updatedAt: Long = System.currentTimeMillis()
 )
 
 @Entity(
@@ -94,5 +121,37 @@ data class WeightEntryEntity(
     val weightKg: Double,
     val note: String = "",
     val syncStatus: String = SyncStatus.PENDING,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "habit_reports",
+    indices = [Index(value = ["generatedAt"])]
+)
+data class HabitReportEntity(
+    @PrimaryKey
+    val dateIso: String,
+    val generatedAt: Long = System.currentTimeMillis(),
+    val modelUsed: String = "",
+    val analyzedDaysCount: Int = 0,
+    val habitScore: Int = 70,
+    val headline: String = "",
+    val summary: String = "",
+    val macroDeepDiveJson: String = "[]",
+    val improvementsJson: String = "[]",
+    val micronutrientsJson: String = "[]",
+    val secondaryInsightsJson: String = "[]"
+)
+
+@Entity(
+    tableName = "habit_memories",
+    indices = [Index(value = ["updatedAt"])]
+)
+data class HabitMemoryEntity(
+    @PrimaryKey
+    val id: String = UUID.randomUUID().toString(),
+    val category: String = "Pattern",
+    val fact: String,
+    val confidence: String = "MEDIUM",
     val updatedAt: Long = System.currentTimeMillis()
 )

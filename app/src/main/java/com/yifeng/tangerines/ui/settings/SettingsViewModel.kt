@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.yifeng.tangerines.data.local.FoodItemEntity
 import com.yifeng.tangerines.data.prefs.AppSettings
+import com.yifeng.tangerines.data.prefs.EssentialKeyMode
 import com.yifeng.tangerines.data.prefs.LiquidGlassStyle
 import com.yifeng.tangerines.data.prefs.SettingsRepository
 import com.yifeng.tangerines.data.prefs.WeightGoalMode
@@ -74,6 +75,36 @@ class SettingsViewModel(
     fun setLiquidGlassStyle(style: LiquidGlassStyle) {
         viewModelScope.launch {
             settingsRepository.setLiquidGlassStyle(style)
+        }
+    }
+
+    fun setEssentialKeyEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setEssentialKeyEnabled(enabled)
+        }
+    }
+
+    fun setEssentialKeyScanCode(scanCode: Int) {
+        viewModelScope.launch {
+            settingsRepository.setEssentialKeyScanCode(scanCode)
+        }
+    }
+
+    fun setEssentialKeyMode(mode: EssentialKeyMode) {
+        viewModelScope.launch {
+            settingsRepository.setEssentialKeyMode(mode)
+        }
+    }
+
+    fun setEssentialKeyShizukuEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setEssentialKeyShizukuEnabled(enabled)
+        }
+    }
+
+    fun setGeminiWebSearchEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setGeminiWebSearchEnabled(enabled)
         }
     }
 

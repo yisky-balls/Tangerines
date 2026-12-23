@@ -8,4 +8,6 @@
     <string name="shortcut_voice_long">Registra pasto a voce</string>
     <string name="shortcut_camera_short">Etichetta</string>
     <string name="shortcut_camera_long">Scansiona etichetta nutrizionale</string>
+    <string name="essential_key_service_label">Tangerines · Essential Key</string>
+    <string name="essential_key_service_description">Intercetta la pressione lunga dell\'Essential Key per registrare note vocali e pasti in Tangerines. Non legge mai il contenuto dello schermo.</string>
 </resources>

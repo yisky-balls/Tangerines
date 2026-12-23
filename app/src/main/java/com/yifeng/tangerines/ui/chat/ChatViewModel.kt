@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.yifeng.tangerines.data.local.FoodItemEntity
 import com.yifeng.tangerines.data.local.MealLogEntity
+import com.yifeng.tangerines.data.local.PersonalNoteEntity
 import com.yifeng.tangerines.data.local.WeightEntryEntity
 import com.yifeng.tangerines.data.prefs.AppSettings
 import com.yifeng.tangerines.data.prefs.SettingsRepository
@@ -26,7 +27,8 @@ import kotlinx.coroutines.launch
 
 enum class ChatViewMode {
     CHAT,
-    TODAY_OVERVIEW
+    TODAY_OVERVIEW,
+    NOTES
 }
 
 data class EditLogState(
@@ -42,6 +44,7 @@ data class ChatUiState(
     val totals: DailyTotals = DailyTotals(),
     val entries: List<ChatEntryUi> = emptyList(),
     val activeLogs: List<MealLogEntity> = emptyList(),
+    val allNotes: List<PersonalNoteEntity> = emptyList(),
     val dayWeightKg: Double? = null,
     val queuedItems: List<QueuedUserInput> = emptyList(),
     val settings: AppSettings = AppSettings(),
@@ -72,7 +75,8 @@ class ChatViewModel(
         repository.queuedInputsFlow,
         settingsRepository.settingsFlow,
         repository.observePendingSyncCount(),
-        editLogState
+        editLogState,
+        repository.observeAllNotes()
     ) { values ->
         val date = values[0] as String
         val totals = values[1] as DailyTotals
@@ -86,6 +90,8 @@ class ChatViewModel(
         val settings = values[6] as AppSettings
         val pendingSync = values[7] as Int
         val editing = values[8] as EditLogState?
+        @Suppress("UNCHECKED_CAST")
+        val allNotes = values[9] as List<PersonalNoteEntity>
 
         ChatUiState(
             dateIso = date,
@@ -94,6 +100,7 @@ class ChatViewModel(
             totals = totals,
             entries = entries,
             activeLogs = activeLogs,
+            allNotes = allNotes,
             dayWeightKg = dayWeight?.weightKg,
             queuedItems = allQueued.filter { it.dateIso == date },
             settings = settings,
@@ -187,6 +194,30 @@ class ChatViewModel(
     fun saveProposedFood(messageId: String, proposed: ProposedFoodItem) {
         viewModelScope.launch {
             repository.saveProposedFoodToDatabase(messageId, proposed)
+        }
+    }
+
+    fun reprocessVoiceMessage(messageId: String) {
+        viewModelScope.launch {
+            repository.reprocessVoiceMessage(messageId)
+        }
+    }
+
+    fun toggleNotePin(noteId: String) {
+        viewModelScope.launch {
+            repository.toggleNotePin(noteId)
+        }
+    }
+
+    fun updateNote(noteId: String, title: String, body: String, category: String) {
+        viewModelScope.launch {
+            repository.updateNote(noteId, title, body, category)
+        }
+    }
+
+    fun deleteNote(noteId: String) {
+        viewModelScope.launch {
+            repository.deleteNote(noteId)
         }
     }
 

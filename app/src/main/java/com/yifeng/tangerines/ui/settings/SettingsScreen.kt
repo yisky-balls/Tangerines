@@ -1,10 +1,20 @@
 package com.yifeng.tangerines.ui.settings
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,9 +41,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.SettingsAccessibility
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Widgets
@@ -50,9 +64,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -71,11 +87,21 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.yifeng.tangerines.data.prefs.AppSettings
+import com.yifeng.tangerines.data.prefs.EssentialKeyMode
 import com.yifeng.tangerines.data.prefs.LiquidGlassStyle
 import com.yifeng.tangerines.data.prefs.WeightGoalMode
 import com.yifeng.tangerines.data.remote.AppsScriptTemplate
 import com.yifeng.tangerines.domain.model.DateUtils
+import com.yifeng.tangerines.essential.EssentialDeviceSupport
+import com.yifeng.tangerines.essential.EssentialKeyAccessibilityService
+import com.yifeng.tangerines.essential.EssentialKeyBus
+import com.yifeng.tangerines.essential.EssentialShizukuBridge
+import com.yifeng.tangerines.essential.ShizukuStatus
 import com.yifeng.tangerines.ui.theme.DotAccent
 import com.yifeng.tangerines.ui.theme.DotActionButton
 import com.yifeng.tangerines.ui.theme.DotBorderSubtle
@@ -133,7 +159,68 @@ fun SettingsScreen(
     var targetFat by rememberSaveable { mutableStateOf("") }
 
     var showCodeGsSheet by remember { mutableStateOf(false) }
-    var widgetCount by remember { mutableStateOf(TangerinesWidgetUpdater.getInstalledWidgetCount(context)) }
+    var essentialKeyExpanded by rememberSaveable { mutableStateOf(false) }
+    var widgetCount by remember { mutableIntStateOf(TangerinesWidgetUpdater.getInstalledWidgetCount(context)) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val isEssentialConnected by EssentialKeyBus.isServiceConnected.collectAsState()
+    val shizukuStatus by EssentialKeyBus.shizukuStatus.collectAsState()
+    val shizukuDeviceInfo by EssentialKeyBus.shizukuDeviceInfo.collectAsState()
+    val shizukuDetail by EssentialKeyBus.shizukuDetail.collectAsState()
+    val isLearningKey by EssentialKeyBus.isLearningKey.collectAsState()
+    val lastLearnedInfo by EssentialKeyBus.lastLearnedEventInfo.collectAsState()
+    var isAccessibilityEnabled by remember {
+        mutableStateOf(EssentialKeyAccessibilityService.isEnabledInSystemSettings(context))
+    }
+    var hasMicPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+        )
+    }
+    var isBatteryUnrestricted by remember {
+        val pm = context.getSystemService(PowerManager::class.java)
+        mutableStateOf(pm?.isIgnoringBatteryOptimizations(context.packageName) ?: true)
+    }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasMicPermission = granted
+        scope.launch {
+            snackbarHostState.showSnackbar(
+                if (granted) "Microfono abilitato per Essential Key!" else "Permesso microfono negato."
+            )
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        EssentialShizukuBridge.init(context)
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                isAccessibilityEnabled = EssentialKeyAccessibilityService.isEnabledInSystemSettings(context)
+                hasMicPermission = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+                val pm = context.getSystemService(PowerManager::class.java)
+                isBatteryUnrestricted = pm?.isIgnoringBatteryOptimizations(context.packageName) ?: true
+                widgetCount = TangerinesWidgetUpdater.getInstalledWidgetCount(context)
+                EssentialShizukuBridge.refreshAndSync()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            EssentialKeyBus.cancelLearningKey()
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    LaunchedEffect(lastLearnedInfo) {
+        lastLearnedInfo?.let { info ->
+            snackbarHostState.showSnackbar(info)
+            EssentialKeyBus.clearLearnedInfo()
+        }
+    }
 
     // Popola i campi SOLO dopo che DataStore ha effettivamente caricato i dati dal disco
     LaunchedEffect(uiState.isLoaded, uiState.settings) {
@@ -464,11 +551,22 @@ fun SettingsScreen(
                 SettingsSectionCard(
                     title = "Gemini API",
                     trailing = {
-                        Text(
-                            text = "Structured Outputs",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = DotTextSecondary
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (uiState.settings.geminiWebSearchEnabled) SourceDbGreen else DotTextSecondary
+                                    )
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = if (uiState.settings.geminiWebSearchEnabled) "Web Search ON" else "Solo locale",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (uiState.settings.geminiWebSearchEnabled) SourceDbGreen else DotTextSecondary
+                            )
+                        }
                     }
                 ) {
                     DotFilledTextField(
@@ -517,6 +615,58 @@ fun SettingsScreen(
                                 selected = geminiModel == preset,
                                 onClick = { geminiModel = preset; hasLocalEdits = true }
                             )
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = DotSurfaceElevated,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, DotDivider, RoundedCornerShape(14.dp))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Accesso Internet (Google Search)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = DotTextPrimary
+                                )
+                                Text(
+                                    text = "Verifica in tempo reale macro di prodotti di marca, ristoranti e domande aggiornate.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = DotTextSecondary
+                                )
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(11.dp))
+                                    .background(DotSurfaceRaised)
+                                    .padding(3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                DotMiniSegment(
+                                    label = "ON",
+                                    selected = uiState.settings.geminiWebSearchEnabled,
+                                    dotColor = SourceDbGreen,
+                                    onClick = { viewModel.setGeminiWebSearchEnabled(true) }
+                                )
+                                DotMiniSegment(
+                                    label = "OFF",
+                                    selected = !uiState.settings.geminiWebSearchEnabled,
+                                    dotColor = DotTextSecondary,
+                                    onClick = { viewModel.setGeminiWebSearchEnabled(false) }
+                                )
+                            }
                         }
                     }
                 }
@@ -634,6 +784,475 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = DotAccent
                         )
+                    }
+                }
+
+                // 5. Essential Key · Nothing Phone (in basso, compatto con dropdown dettagli)
+                val isNothingDevice = remember { EssentialDeviceSupport.isNothingDevice() }
+                val deviceLabel = remember { EssentialDeviceSupport.deviceDisplayName() }
+                val serviceActive = isNothingDevice && (isEssentialConnected || isAccessibilityEnabled)
+                val shizukuConnected = isNothingDevice &&
+                    shizukuStatus == ShizukuStatus.CONNECTED &&
+                    uiState.settings.essentialKeyShizukuEnabled
+                val anyListenerActive = serviceActive || shizukuConnected
+                val isFeatureFullyActive = isNothingDevice &&
+                    uiState.settings.essentialKeyEnabled &&
+                    anyListenerActive &&
+                    hasMicPermission
+
+                val statusBadgeText = when {
+                    !isNothingDevice -> "NON SUPPORTATO"
+                    isFeatureFullyActive && shizukuConnected -> "ATTIVO · OFF-SCREEN"
+                    isFeatureFullyActive -> "ATTIVO"
+                    !uiState.settings.essentialKeyEnabled -> "DISATTIVATO"
+                    !anyListenerActive -> "DA ATTIVARE"
+                    else -> "MANCA MIC"
+                }
+                val statusBadgeColor = when {
+                    !isNothingDevice -> DotTextSecondary
+                    isFeatureFullyActive -> SourceDbGreen
+                    !uiState.settings.essentialKeyEnabled -> DotTextSecondary
+                    else -> SourceEstAmber
+                }
+                val shizukuStatusLabel = when {
+                    !uiState.settings.essentialKeyShizukuEnabled -> "Spento"
+                    shizukuStatus == ShizukuStatus.CONNECTED -> shizukuDeviceInfo ?: "Attivo"
+                    shizukuStatus == ShizukuStatus.CONNECTING -> "Connessione..."
+                    shizukuStatus == ShizukuStatus.PERMISSION_REQUIRED -> "Da autorizzare"
+                    shizukuStatus == ShizukuStatus.NOT_INSTALLED -> "Shizuku non installato"
+                    shizukuStatus == ShizukuStatus.ERROR -> "Errore listener"
+                    else -> "Shizuku fermo"
+                }
+                val shizukuStatusColor = when {
+                    !uiState.settings.essentialKeyShizukuEnabled -> DotTextSecondary
+                    shizukuStatus == ShizukuStatus.CONNECTED -> SourceDbGreen
+                    shizukuStatus == ShizukuStatus.CONNECTING -> DotPeriwinkle
+                    shizukuStatus == ShizukuStatus.ERROR -> DotAccent
+                    else -> SourceEstAmber
+                }
+
+                SettingsSectionCard(
+                    title = "Essential Key · Nothing",
+                    trailing = {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = statusBadgeColor.copy(alpha = 0.16f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(statusBadgeColor)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = statusBadgeText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = statusBadgeColor
+                                )
+                            }
+                        }
+                    }
+                ) {
+                    if (!isNothingDevice) {
+                        Text(
+                            text = "Rilevato $deviceLabel: attivo esclusivamente su dispositivi della famiglia Nothing.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DotTextSecondary
+                        )
+                    } else {
+                        // Solo i toggle importanti visibili subito (Essential Key + Schermo spento Shizuku)
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = DotSurfaceElevated,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(
+                                    1.dp,
+                                    if (isFeatureFullyActive) SourceDbGreen.copy(alpha = 0.3f) else DotDivider,
+                                    RoundedCornerShape(14.dp)
+                                )
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Essential Key",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = DotTextPrimary
+                                        )
+                                        Text(
+                                            text = "$deviceLabel · ${uiState.settings.essentialKeyMode.label}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = DotTextSecondary
+                                        )
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(11.dp))
+                                            .background(DotSurfaceRaised)
+                                            .padding(3.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        DotMiniSegment(
+                                            label = "ON",
+                                            selected = uiState.settings.essentialKeyEnabled,
+                                            dotColor = SourceDbGreen,
+                                            onClick = { viewModel.setEssentialKeyEnabled(true) }
+                                        )
+                                        DotMiniSegment(
+                                            label = "OFF",
+                                            selected = !uiState.settings.essentialKeyEnabled,
+                                            dotColor = DotTextSecondary,
+                                            onClick = { viewModel.setEssentialKeyEnabled(false) }
+                                        )
+                                    }
+                                }
+
+                                if (uiState.settings.essentialKeyEnabled) {
+                                    Spacer(Modifier.height(10.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(1.dp)
+                                            .background(DotDivider)
+                                    )
+                                    Spacer(Modifier.height(10.dp))
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(6.dp)
+                                                        .clip(CircleShape)
+                                                        .background(shizukuStatusColor)
+                                                )
+                                                Spacer(Modifier.width(6.dp))
+                                                Text(
+                                                    text = "Schermo spento · Shizuku",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = DotTextPrimary
+                                                )
+                                            }
+                                            Text(
+                                                text = shizukuStatusLabel,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = DotTextSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Spacer(Modifier.width(10.dp))
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(11.dp))
+                                                .background(DotSurfaceRaised)
+                                                .padding(3.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            DotMiniSegment(
+                                                label = "ON",
+                                                selected = uiState.settings.essentialKeyShizukuEnabled,
+                                                dotColor = SourceDbGreen,
+                                                onClick = { viewModel.setEssentialKeyShizukuEnabled(true) }
+                                            )
+                                            DotMiniSegment(
+                                                label = "OFF",
+                                                selected = !uiState.settings.essentialKeyShizukuEnabled,
+                                                dotColor = DotTextSecondary,
+                                                onClick = { viewModel.setEssentialKeyShizukuEnabled(false) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(8.dp))
+
+                        // Dropdown per configurazione avanzata, permessi e comandi ADB
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(DotSurfaceElevated)
+                                .border(1.dp, DotDivider, RoundedCornerShape(12.dp))
+                                .clickable { essentialKeyExpanded = !essentialKeyExpanded }
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = if (essentialKeyExpanded) "Nascondi configurazione" else "Configurazione avanzata & stato",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = DotTextSecondary
+                            )
+                            Icon(
+                                imageVector = if (essentialKeyExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = if (essentialKeyExpanded) "Chiudi" else "Espandi",
+                                tint = DotTextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+
+                        AnimatedVisibility(visible = essentialKeyExpanded) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Spacer(Modifier.height(10.dp))
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    SettingsStatusChip(
+                                        label = "Servizio",
+                                        status = if (serviceActive) "Attivo" else "Da attivare",
+                                        dotColor = if (serviceActive) SourceDbGreen else SourceEstAmber,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    SettingsStatusChip(
+                                        label = "Microfono",
+                                        status = if (hasMicPermission) "OK" else "Mancante",
+                                        dotColor = if (hasMicPermission) SourceDbGreen else DotAccent,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    SettingsStatusChip(
+                                        label = "ScanCode",
+                                        status = "${uiState.settings.essentialKeyScanCode}",
+                                        dotColor = DotPeriwinkle,
+                                        modifier = Modifier.weight(0.9f)
+                                    )
+                                }
+
+                                Spacer(Modifier.height(10.dp))
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(DotSurfaceElevated)
+                                        .border(1.dp, DotDivider, RoundedCornerShape(14.dp))
+                                        .padding(4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    EssentialKeyMode.entries.forEach { mode ->
+                                        DotSegmentTab(
+                                            label = mode.label,
+                                            selected = uiState.settings.essentialKeyMode == mode,
+                                            onClick = { viewModel.setEssentialKeyMode(mode) },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+
+                                Spacer(Modifier.height(10.dp))
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    DotActionButton(
+                                        label = if (serviceActive) "Accessibilità" else "Attiva servizio",
+                                        icon = Icons.Rounded.SettingsAccessibility,
+                                        style = if (serviceActive) DotButtonStyle.TONAL else DotButtonStyle.PRIMARY,
+                                        onClick = {
+                                            runCatching {
+                                                context.startActivity(
+                                                    Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                    }
+                                                )
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    DotActionButton(
+                                        label = if (isLearningKey) "Premi il tasto..." else "Impara tasto",
+                                        icon = Icons.Rounded.TouchApp,
+                                        style = if (isLearningKey) DotButtonStyle.PRIMARY else DotButtonStyle.TONAL,
+                                        enabled = anyListenerActive,
+                                        onClick = {
+                                            if (isLearningKey) {
+                                                EssentialKeyBus.cancelLearningKey()
+                                            } else {
+                                                EssentialKeyBus.startLearningKey()
+                                                scope.launch {
+                                                    snackbarHostState.showSnackbar("Premi ora l'Essential Key del telefono per salvarlo.")
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+
+                                if (uiState.settings.essentialKeyShizukuEnabled) {
+                                    Spacer(Modifier.height(8.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = shizukuDetail ?: shizukuStatusLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = shizukuStatusColor,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        when (shizukuStatus) {
+                                            ShizukuStatus.PERMISSION_REQUIRED -> {
+                                                DotActionButton(
+                                                    label = "Autorizza Shizuku",
+                                                    icon = Icons.Rounded.Key,
+                                                    style = DotButtonStyle.PRIMARY,
+                                                    onClick = {
+                                                        val requested = EssentialShizukuBridge.requestPermission()
+                                                        if (!requested) {
+                                                            scope.launch {
+                                                                snackbarHostState.showSnackbar("Apri Shizuku e verifica che il servizio sia avviato.")
+                                                            }
+                                                        }
+                                                    }
+                                                )
+                                            }
+                                            ShizukuStatus.STOPPED, ShizukuStatus.NOT_INSTALLED -> {
+                                                DotActionButton(
+                                                    label = "Apri Shizuku",
+                                                    icon = Icons.Rounded.Sync,
+                                                    style = DotButtonStyle.TONAL,
+                                                    onClick = {
+                                                        if (!EssentialShizukuBridge.openShizukuApp(context)) {
+                                                            scope.launch {
+                                                                snackbarHostState.showSnackbar("Installa l'app Shizuku (RikkaApps) per usare il tasto a schermo spento.")
+                                                            }
+                                                        }
+                                                    }
+                                                )
+                                            }
+                                            ShizukuStatus.ERROR, ShizukuStatus.CONNECTED, ShizukuStatus.CONNECTING -> {
+                                                DotActionButton(
+                                                    label = "Riconnetti",
+                                                    icon = Icons.Rounded.Sync,
+                                                    style = DotButtonStyle.TONAL,
+                                                    onClick = {
+                                                        EssentialShizukuBridge.reconnect()
+                                                        scope.launch {
+                                                            snackbarHostState.showSnackbar("Riconnessione listener Shizuku...")
+                                                        }
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (!hasMicPermission || !isBatteryUnrestricted) {
+                                    Spacer(Modifier.height(8.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        if (!hasMicPermission) {
+                                            DotActionButton(
+                                                label = "Consenti Mic",
+                                                icon = Icons.Rounded.Mic,
+                                                style = DotButtonStyle.PRIMARY,
+                                                onClick = { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        if (!isBatteryUnrestricted) {
+                                            DotActionButton(
+                                                label = "Batteria libera",
+                                                icon = Icons.Rounded.Check,
+                                                style = DotButtonStyle.TONAL,
+                                                onClick = {
+                                                    runCatching {
+                                                        context.startActivity(
+                                                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                                                data = Uri.fromParts("package", context.packageName, null)
+                                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                            }
+                                                        )
+                                                    }
+                                                },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Spacer(Modifier.height(10.dp))
+
+                                val adbDisableCmd = """
+                                    adb shell pm disable-user --user 0 com.nothing.ntessentialspace
+                                    adb shell pm disable-user --user 0 com.nothing.ntessentialrecorder
+                                    adb shell settings put secure nt_block_essential_key 1
+                                """.trimIndent()
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = DotSurfaceElevated,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .border(1.dp, DotDivider, RoundedCornerShape(14.dp))
+                                ) {
+                                    Column(modifier = Modifier.padding(11.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = "ADB (disabilita Essential Space)",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = DotTextPrimary
+                                            )
+                                            IconButton(
+                                                onClick = {
+                                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                                    cm.setPrimaryClip(ClipData.newPlainText("Essential Key ADB", adbDisableCmd))
+                                                    scope.launch {
+                                                        snackbarHostState.showSnackbar("Comandi ADB copiati!")
+                                                    }
+                                                },
+                                                modifier = Modifier.size(28.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.ContentCopy,
+                                                    contentDescription = "Copia comandi ADB",
+                                                    tint = DotPeriwinkle,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            text = adbDisableCmd,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 10.sp,
+                                            lineHeight = 14.sp,
+                                            color = DotTextSecondary
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 

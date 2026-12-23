@@ -27,8 +27,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Chat
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.ShowChart
+import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -69,6 +69,7 @@ import com.yifeng.tangerines.ui.theme.TangerinesDimens
 import com.yifeng.tangerines.ui.theme.TangerinesTheme
 import com.yifeng.tangerines.ui.theme.liquidGlass
 import com.yifeng.tangerines.ui.theme.liquidGlassActivePill
+import com.yifeng.tangerines.util.VoiceNoteAudioPlayer
 import com.yifeng.tangerines.widget.WidgetActions
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -81,7 +82,7 @@ private enum class AppDestination(
 ) {
     CHAT("Chat", Icons.AutoMirrored.Rounded.Chat),
     STATS("Progressi", Icons.AutoMirrored.Rounded.ShowChart),
-    FOOD_DATABASE("Alimenti", Icons.AutoMirrored.Rounded.MenuBook),
+    FOOD_DATABASE("Abitudini", Icons.Rounded.Insights),
     SETTINGS("Settings", Icons.Rounded.Settings)
 }
 
@@ -113,6 +114,11 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIncomingIntent(intent)
+    }
+
+    override fun onStop() {
+        VoiceNoteAudioPlayer.stop()
+        super.onStop()
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
@@ -186,7 +192,11 @@ private fun TangerinesRootApp(
                     }
                     AppDestination.FOOD_DATABASE -> {
                         val foodDbViewModel: FoodDatabaseViewModel = viewModel(
-                            factory = FoodDatabaseViewModel.Factory(app.trackerRepository)
+                            factory = FoodDatabaseViewModel.Factory(
+                                trackerRepository = app.trackerRepository,
+                                habitAnalysisRepository = app.habitAnalysisRepository,
+                                settingsRepository = app.settingsRepository
+                            )
                         )
                         FoodDatabaseScreen(viewModel = foodDbViewModel)
                     }

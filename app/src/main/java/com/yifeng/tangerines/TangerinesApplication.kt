@@ -5,8 +5,12 @@ import com.yifeng.tangerines.data.local.TangerinesDatabase
 import com.yifeng.tangerines.data.prefs.SettingsRepository
 import com.yifeng.tangerines.data.remote.GeminiApiClient
 import com.yifeng.tangerines.data.remote.SheetsSyncClient
+import com.yifeng.tangerines.data.repository.HabitAnalysisRepository
 import com.yifeng.tangerines.data.repository.TrackerRepository
+import com.yifeng.tangerines.essential.EssentialShizukuBridge
+import com.yifeng.tangerines.sync.HabitAnalysisScheduler
 import com.yifeng.tangerines.util.ImageLabelHelper
+import com.yifeng.tangerines.util.VoiceNoteHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -70,11 +74,23 @@ class TangerinesApplication : Application() {
         )
     }
 
+    val habitAnalysisRepository: HabitAnalysisRepository by lazy {
+        HabitAnalysisRepository(
+            context = this,
+            database = database,
+            settingsRepository = settingsRepository,
+            geminiApiClient = geminiApiClient
+        )
+    }
+
     override fun onCreate() {
         super.onCreate()
+        EssentialShizukuBridge.init(this)
+        HabitAnalysisScheduler.schedulePeriodic(this)
         applicationScope.launch {
             trackerRepository.ensureStarterFoodsSeeded()
             ImageLabelHelper.pruneEmptyTempFiles(this@TangerinesApplication)
+            VoiceNoteHelper.pruneEmptyVoiceFiles(this@TangerinesApplication)
         }
     }
 }

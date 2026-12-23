@@ -57,7 +57,11 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MonitorWeight
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.CircularProgressIndicator
@@ -110,6 +114,7 @@ import androidx.core.content.ContextCompat
 import com.yifeng.tangerines.data.local.ChatRole
 import com.yifeng.tangerines.data.local.FoodSource
 import com.yifeng.tangerines.data.local.MealLogEntity
+import com.yifeng.tangerines.data.local.PersonalNoteEntity
 import com.yifeng.tangerines.data.prefs.AppSettings
 import com.yifeng.tangerines.data.prefs.WeightGoalMode
 import com.yifeng.tangerines.domain.MacroCalculator
@@ -119,6 +124,10 @@ import com.yifeng.tangerines.domain.model.DateUtils
 import com.yifeng.tangerines.domain.model.ProposedFoodItem
 import com.yifeng.tangerines.domain.model.QueuedInputStatus
 import com.yifeng.tangerines.domain.model.QueuedUserInput
+import com.yifeng.tangerines.essential.EssentialDeviceSupport
+import com.yifeng.tangerines.essential.EssentialKeyBus
+import com.yifeng.tangerines.essential.EssentialRecordingState
+import com.yifeng.tangerines.essential.EssentialVoiceRecorderService
 import com.yifeng.tangerines.ui.theme.DotAccent
 import com.yifeng.tangerines.ui.theme.DotAccentContainer
 import com.yifeng.tangerines.ui.theme.DotActionButton
@@ -153,6 +162,9 @@ import com.yifeng.tangerines.ui.theme.liquidGlass
 import com.yifeng.tangerines.ui.theme.liquidGlassActivePill
 import com.yifeng.tangerines.util.ImageLabelHelper
 import com.yifeng.tangerines.util.VoiceDictationController
+import com.yifeng.tangerines.util.VoiceNoteAudioPlayer
+import com.yifeng.tangerines.util.VoiceNoteHelper
+import com.yifeng.tangerines.util.VoicePlaybackState
 import com.yifeng.tangerines.widget.TangerinesWidgetUpdater
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -191,7 +203,10 @@ fun ChatScreen(
     var viewMode by rememberSaveable { mutableStateOf(ChatViewMode.CHAT) }
     var showPhotoSourceDialog by remember { mutableStateOf(false) }
     var pendingCameraFile by remember { mutableStateOf<File?>(null) }
-    var installedWidgetCount by remember { mutableStateOf(TangerinesWidgetUpdater.getInstalledWidgetCount(context)) }
+    var editingNote by remember { mutableStateOf<PersonalNoteEntity?>(null) }
+    var installedWidgetCount by remember { mutableIntStateOf(TangerinesWidgetUpdater.getInstalledWidgetCount(context)) }
+    val playbackState by VoiceNoteAudioPlayer.state.collectAsState()
+    val essentialRecordingState by EssentialKeyBus.recordingState.collectAsState()
 
     // Voice dictation controller (non bloccato dalla coda: puoi dettare il pasto successivo subito!)
     val voiceController = remember(context) {
@@ -349,6 +364,7 @@ fun ChatScreen(
                 settings = uiState.settings,
                 pendingSyncCount = uiState.pendingSyncCount,
                 activeItemCount = uiState.activeLogs.size,
+                notesCount = uiState.allNotes.size,
                 queuedCount = uiState.queuedItems.size,
                 viewMode = viewMode,
                 onSelectViewMode = { viewMode = it },
@@ -368,6 +384,17 @@ fun ChatScreen(
                     }
                 }
             )
+
+            if (EssentialDeviceSupport.isNothingDevice() &&
+                (essentialRecordingState is EssentialRecordingState.Recording ||
+                    essentialRecordingState is EssentialRecordingState.Processing)
+            ) {
+                EssentialRecordingLiveBanner(
+                    state = essentialRecordingState,
+                    onStop = { EssentialVoiceRecorderService.stopAndProcess(context) },
+                    onCancel = { EssentialVoiceRecorderService.cancelRecording(context) }
+                )
+            }
 
             if (installedWidgetCount == 0 && !uiState.settings.widgetBannerDismissed) {
                 WidgetFirstPinBanner(
@@ -411,6 +438,19 @@ fun ChatScreen(
                         )
                     }
 
+                    ChatViewMode.NOTES -> {
+                        PersonalNotesList(
+                            notes = uiState.allNotes,
+                            playbackState = playbackState,
+                            onTogglePlay = VoiceNoteAudioPlayer::togglePlay,
+                            onTogglePin = viewModel::toggleNotePin,
+                            onEditNote = { editingNote = it },
+                            onDeleteNote = viewModel::deleteNote,
+                            bottomContentPadding = feedBottomPadding,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
                     ChatViewMode.CHAT -> {
                         if (uiState.entries.isEmpty() && uiState.queuedItems.isEmpty()) {
                             EmptyChatDayState(
@@ -437,11 +477,24 @@ fun ChatScreen(
                             ) {
                                 items(uiState.entries, key = { it.message.id }) { entry ->
                                     if (entry.message.role == ChatRole.USER) {
-                                        UserChatBubble(entry = entry)
+                                        UserChatBubble(
+                                            entry = entry,
+                                            playbackState = playbackState,
+                                            onTogglePlay = VoiceNoteAudioPlayer::togglePlay,
+                                            onReprocessAudio = {
+                                                viewModel.reprocessVoiceMessage(entry.message.id)
+                                                scope.launch {
+                                                    snackbarHostState.showSnackbar("Invio audio a Gemini...")
+                                                }
+                                            }
+                                        )
                                     } else {
                                         AssistantMealCard(
                                             entry = entry,
                                             onItemTap = viewModel::openEditLog,
+                                            onNotePinToggle = viewModel::toggleNotePin,
+                                            onNoteEdit = { editingNote = it },
+                                            onNoteDelete = viewModel::deleteNote,
                                             onSaveProposedFood = { proposed ->
                                                 viewModel.saveProposedFood(entry.message.id, proposed)
                                                 scope.launch {
@@ -551,6 +604,21 @@ fun ChatScreen(
             onGalleryClick = {
                 showPhotoSourceDialog = false
                 pickGalleryLauncher.launch("image/*")
+            }
+        )
+    }
+
+    editingNote?.let { note ->
+        EditPersonalNoteSheet(
+            note = note,
+            onDismiss = { editingNote = null },
+            onSave = { title, body, category ->
+                viewModel.updateNote(note.id, title, body, category)
+                editingNote = null
+            },
+            onDelete = {
+                viewModel.deleteNote(note.id)
+                editingNote = null
             }
         )
     }
@@ -669,6 +737,7 @@ fun DailySummaryTopBar(
     settings: AppSettings,
     pendingSyncCount: Int,
     activeItemCount: Int,
+    notesCount: Int = 0,
     queuedCount: Int,
     viewMode: ChatViewMode,
     onSelectViewMode: (ChatViewMode) -> Unit,
@@ -938,8 +1007,9 @@ fun DailySummaryTopBar(
                     .padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                val chatLabel = if (queuedCount > 0) "Chat · $queuedCount in coda" else "Chat"
-                val overviewLabel = if (isToday) "Oggi ($activeItemCount)" else "Riepilogo ($activeItemCount)"
+                val chatLabel = if (queuedCount > 0) "Chat · $queuedCount" else "Chat"
+                val overviewLabel = if (isToday) "Oggi ($activeItemCount)" else "Giorno ($activeItemCount)"
+                val notesLabel = if (notesCount > 0) "Note ($notesCount)" else "Note"
 
                 DotSegmentTab(
                     label = chatLabel,
@@ -953,6 +1023,13 @@ fun DailySummaryTopBar(
                     selected = viewMode == ChatViewMode.TODAY_OVERVIEW,
                     accentDot = false,
                     onClick = { onSelectViewMode(ChatViewMode.TODAY_OVERVIEW) },
+                    modifier = Modifier.weight(1f)
+                )
+                DotSegmentTab(
+                    label = notesLabel,
+                    selected = viewMode == ChatViewMode.NOTES,
+                    accentDot = false,
+                    onClick = { onSelectViewMode(ChatViewMode.NOTES) },
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -1484,7 +1561,12 @@ private fun EmptyChatDayState(
 }
 
 @Composable
-private fun UserChatBubble(entry: ChatEntryUi) {
+private fun UserChatBubble(
+    entry: ChatEntryUi,
+    playbackState: VoicePlaybackState,
+    onTogglePlay: (String) -> Unit,
+    onReprocessAudio: () -> Unit
+) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.End
@@ -1509,6 +1591,16 @@ private fun UserChatBubble(entry: ChatEntryUi) {
                     )
                     Spacer(Modifier.height(6.dp))
                 }
+                entry.message.audioPath?.let { audioPath ->
+                    VoiceNotePlayerPill(
+                        audioPath = audioPath,
+                        savedDurationMs = entry.message.audioDurationMs,
+                        playbackState = playbackState,
+                        onTogglePlay = { onTogglePlay(audioPath) },
+                        onReprocess = onReprocessAudio
+                    )
+                    Spacer(Modifier.height(7.dp))
+                }
                 Text(
                     text = entry.message.text,
                     style = MaterialTheme.typography.bodyMedium,
@@ -1527,9 +1619,212 @@ private fun UserChatBubble(entry: ChatEntryUi) {
 }
 
 @Composable
+private fun VoiceNotePlayerPill(
+    audioPath: String,
+    savedDurationMs: Long?,
+    playbackState: VoicePlaybackState,
+    onTogglePlay: () -> Unit,
+    onReprocess: (() -> Unit)? = null
+) {
+    val isThisActive = playbackState.activePath == audioPath
+    val isPlaying = isThisActive && playbackState.isPlaying
+    val totalMs = if (isThisActive && playbackState.durationMs > 0) {
+        playbackState.durationMs.toLong()
+    } else {
+        savedDurationMs ?: 0L
+    }
+    val progress = if (isThisActive && totalMs > 0L) {
+        (playbackState.positionMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val timeText = if (isThisActive && playbackState.positionMs > 0) {
+        "${VoiceNoteHelper.formatDuration(playbackState.positionMs.toLong())} / ${VoiceNoteHelper.formatDuration(totalMs)}"
+    } else {
+        VoiceNoteHelper.formatDuration(totalMs)
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(DotSurfaceElevated)
+            .border(1.dp, DotDivider, RoundedCornerShape(14.dp))
+            .padding(horizontal = 8.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(CircleShape)
+                .background(if (isPlaying) DotAccent else DotSurfaceInteractive)
+                .clickable(onClick = onTogglePlay),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                contentDescription = if (isPlaying) "Pausa" else "Riproduci nota vocale",
+                tint = DotTextPrimary,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+        Spacer(Modifier.width(9.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "VOCALE",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 9.5.sp,
+                    letterSpacing = 0.6.sp,
+                    color = DotPeriwinkle,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = timeText,
+                    fontFamily = DotDisplayFont,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = DotTextPrimary
+                )
+            }
+            Spacer(Modifier.height(5.dp))
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .clip(CircleShape),
+                color = if (isPlaying) DotAccent else DotPeriwinkle,
+                trackColor = DotOutline,
+                gapSize = 0.dp,
+                drawStopIndicator = {}
+            )
+        }
+        if (onReprocess != null) {
+            Spacer(Modifier.width(6.dp))
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(DotSurfaceInteractive)
+                    .clickable(onClick = onReprocess),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = "Rianalizza con Gemini",
+                    tint = DotTextSecondary,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EssentialRecordingLiveBanner(
+    state: EssentialRecordingState,
+    onStop: () -> Unit,
+    onCancel: () -> Unit
+) {
+    var elapsedSec by remember(state) { mutableIntStateOf(0) }
+    LaunchedEffect(state) {
+        if (state is EssentialRecordingState.Recording) {
+            while (true) {
+                elapsedSec = ((System.currentTimeMillis() - state.startedAtMs) / 1_000L).toInt().coerceAtLeast(0)
+                delay(250L)
+            }
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (state is EssentialRecordingState.Recording) DotAccentContainer else DotSurfaceRaised,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = TangerinesDimens.ScreenHorizontalPadding, vertical = 4.dp)
+            .border(
+                1.dp,
+                if (state is EssentialRecordingState.Recording) DotAccent.copy(alpha = 0.6f) else DotDivider,
+                RoundedCornerShape(16.dp)
+            )
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (state is EssentialRecordingState.Recording) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(DotAccent)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Essential Key · Registrazione",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = DotTextPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = String.format(Locale.US, "%d:%02d", elapsedSec / 60, elapsedSec % 60),
+                    fontFamily = DotDisplayFont,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = DotTextPrimary
+                )
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(DotCanvas.copy(alpha = 0.45f))
+                        .clickable(onClick = onCancel),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Annulla", tint = DotTextSecondary, modifier = Modifier.size(15.dp))
+                }
+                Spacer(Modifier.width(6.dp))
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(DotAccent)
+                        .clickable(onClick = onStop),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Stop, contentDescription = "Salva", tint = DotTextPrimary, modifier = Modifier.size(15.dp))
+                }
+            } else {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(14.dp),
+                    strokeWidth = 2.dp,
+                    color = DotPeriwinkle
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Elaborazione nota vocale con Gemini...",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = DotTextSecondary
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun AssistantMealCard(
     entry: ChatEntryUi,
     onItemTap: (MealLogEntity) -> Unit,
+    onNotePinToggle: (String) -> Unit,
+    onNoteEdit: (PersonalNoteEntity) -> Unit,
+    onNoteDelete: (String) -> Unit,
     onSaveProposedFood: (ProposedFoodItem) -> Unit
 ) {
     val isError = entry.message.actionType == "ERROR"
@@ -1606,6 +1901,21 @@ private fun AssistantMealCard(
                             unitColor = DotTextSecondary,
                             gap = 5.dp
                         )
+                    }
+                }
+            }
+
+            if (entry.notes.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                entry.notes.forEachIndexed { idx, note ->
+                    PersonalNoteInlineBox(
+                        note = note,
+                        onPinToggle = { onNotePinToggle(note.id) },
+                        onEdit = { onNoteEdit(note) },
+                        onDelete = { onNoteDelete(note.id) }
+                    )
+                    if (idx < entry.notes.lastIndex) {
+                        Spacer(Modifier.height(8.dp))
                     }
                 }
             }
@@ -2561,21 +2871,393 @@ private fun EditMealLogSheet(
 }
 
 @Composable
+private fun PersonalNoteInlineBox(
+    note: PersonalNoteEntity,
+    onPinToggle: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = DotSurfaceElevated,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, DotDivider, RoundedCornerShape(16.dp))
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    SourceChip(
+                        label = note.category.uppercase(Locale.ITALIAN),
+                        bg = DotPeriwinkle.copy(alpha = 0.16f),
+                        fg = DotPeriwinkle
+                    )
+                    Spacer(Modifier.width(7.dp))
+                    Text(
+                        text = note.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = DotTextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onPinToggle, modifier = Modifier.size(30.dp)) {
+                        Icon(
+                            Icons.Rounded.PushPin,
+                            contentDescription = "Fissa appunto",
+                            tint = if (note.isPinned) DotAccent else DotTextSecondary.copy(alpha = 0.7f),
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                    IconButton(onClick = onEdit, modifier = Modifier.size(30.dp)) {
+                        Icon(
+                            Icons.Rounded.Edit,
+                            contentDescription = "Modifica appunto",
+                            tint = DotTextSecondary.copy(alpha = 0.8f),
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                    IconButton(onClick = onDelete, modifier = Modifier.size(30.dp)) {
+                        Icon(
+                            Icons.Rounded.DeleteOutline,
+                            contentDescription = "Elimina appunto",
+                            tint = DotTextSecondary.copy(alpha = 0.7f),
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+            }
+            if (note.body.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = note.body,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DotTextPrimary.copy(alpha = 0.92f)
+                )
+            }
+            if (note.tags.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = note.tags.split(',').map { it.trim() }.filter { it.isNotBlank() }.joinToString("  ") { "#$it" },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DotTextSecondary
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PersonalNotesList(
+    notes: List<PersonalNoteEntity>,
+    playbackState: VoicePlaybackState,
+    onTogglePlay: (String) -> Unit,
+    onTogglePin: (String) -> Unit,
+    onEditNote: (PersonalNoteEntity) -> Unit,
+    onDeleteNote: (String) -> Unit,
+    bottomContentPadding: Dp,
+    modifier: Modifier = Modifier
+) {
+    var selectedCategory by rememberSaveable { mutableStateOf("Tutti") }
+    val categories = remember(notes) {
+        listOf("Tutti") + notes.map { it.category }.distinct().sorted()
+    }
+    val filtered = remember(notes, selectedCategory) {
+        if (selectedCategory == "Tutti") notes else notes.filter { it.category == selectedCategory }
+    }
+
+    if (notes.isEmpty()) {
+        Column(
+            modifier = modifier
+                .padding(horizontal = 24.dp)
+                .padding(bottom = bottomContentPadding),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = "NOTE & VOCALI",
+                fontFamily = DotDisplayFont,
+                fontWeight = FontWeight.Bold,
+                fontSize = 24.sp,
+                letterSpacing = 1.2.sp,
+                color = DotTextPrimary
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "Tieni premuto l'Essential Key o scrivi in Chat qualsiasi appunto, promemoria, spesa o nota di allenamento: Gemini li organizza qui con l'audio originale.",
+                style = MaterialTheme.typography.bodySmall,
+                color = DotTextSecondary,
+                textAlign = TextAlign.Center
+            )
+        }
+        return
+    }
+
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(
+            start = TangerinesDimens.ScreenHorizontalPadding,
+            end = TangerinesDimens.ScreenHorizontalPadding,
+            top = 8.dp,
+            bottom = bottomContentPadding
+        ),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        if (categories.size > 2) {
+            item(key = "note_categories") {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    categories.forEach { cat ->
+                        DotSelectablePill(
+                            label = cat,
+                            selected = selectedCategory == cat,
+                            onClick = { selectedCategory = cat }
+                        )
+                    }
+                }
+            }
+        }
+
+        items(filtered, key = { it.id }) { note ->
+            Surface(
+                shape = RoundedCornerShape(TangerinesDimens.CardCornerRadius),
+                color = DotSurfaceRaised,
+                tonalElevation = 0.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (note.isPinned) {
+                            Modifier.border(1.dp, DotAccent.copy(alpha = 0.4f), RoundedCornerShape(TangerinesDimens.CardCornerRadius))
+                        } else Modifier
+                    )
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            SourceChip(
+                                label = note.category.uppercase(Locale.ITALIAN),
+                                bg = DotPeriwinkle.copy(alpha = 0.16f),
+                                fg = DotPeriwinkle
+                            )
+                            Spacer(Modifier.width(7.dp))
+                            Text(
+                                text = "${DateUtils.formatDateLabel(note.dateIso)} · ${DateUtils.formatTime(note.timestamp)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = DotTextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { onTogglePin(note.id) }, modifier = Modifier.size(30.dp)) {
+                                Icon(
+                                    Icons.Rounded.PushPin,
+                                    contentDescription = "Fissa",
+                                    tint = if (note.isPinned) DotAccent else DotTextSecondary.copy(alpha = 0.7f),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            IconButton(onClick = { onEditNote(note) }, modifier = Modifier.size(30.dp)) {
+                                Icon(
+                                    Icons.Rounded.Edit,
+                                    contentDescription = "Modifica",
+                                    tint = DotTextSecondary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            IconButton(onClick = { onDeleteNote(note.id) }, modifier = Modifier.size(30.dp)) {
+                                Icon(
+                                    Icons.Rounded.DeleteOutline,
+                                    contentDescription = "Elimina",
+                                    tint = DotTextSecondary.copy(alpha = 0.7f),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = note.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = DotTextPrimary
+                    )
+                    if (note.body.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = note.body,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DotTextPrimary.copy(alpha = 0.9f)
+                        )
+                    }
+                    note.audioPath?.let { path ->
+                        Spacer(Modifier.height(10.dp))
+                        VoiceNotePlayerPill(
+                            audioPath = path,
+                            savedDurationMs = note.audioDurationMs,
+                            playbackState = playbackState,
+                            onTogglePlay = { onTogglePlay(path) }
+                        )
+                    }
+                    if (note.tags.isNotBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = note.tags.split(',').map { it.trim() }.filter { it.isNotBlank() }.joinToString("  ") { "#$it" },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = DotTextSecondary
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun EditPersonalNoteSheet(
+    note: PersonalNoteEntity,
+    onDismiss: () -> Unit,
+    onSave: (title: String, body: String, category: String) -> Unit,
+    onDelete: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var title by remember(note.id) { mutableStateOf(note.title) }
+    var body by remember(note.id) { mutableStateOf(note.body) }
+    var category by remember(note.id) { mutableStateOf(note.category) }
+    val presetCategories = listOf("Appunto", "Promemoria", "Allenamento", "Salute", "Spesa", "Pensiero")
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = DotSurfaceRaised,
+        contentColor = DotTextPrimary,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 18.dp, vertical = 4.dp)
+        ) {
+            DotSheetHeader(
+                title = "MODIFICA APPUNTO",
+                subtitle = "${DateUtils.formatDateLabel(note.dateIso)} · ${DateUtils.formatTime(note.timestamp)}",
+                onClose = onDismiss
+            )
+            Spacer(Modifier.height(14.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                presetCategories.forEach { cat ->
+                    DotSelectablePill(
+                        label = cat,
+                        selected = category.equals(cat, ignoreCase = true),
+                        onClick = { category = cat }
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            DotFilledTextField(
+                label = "TITOLO",
+                value = title,
+                onValueChange = { title = it },
+                placeholder = "Titolo appunto"
+            )
+            Spacer(Modifier.height(10.dp))
+            DotFilledTextField(
+                label = "CONTENUTO",
+                value = body,
+                onValueChange = { body = it },
+                placeholder = "Scrivi qui i tuoi punti...",
+                singleLine = false
+            )
+            Spacer(Modifier.height(16.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                DotActionButton(
+                    label = "Elimina",
+                    icon = Icons.Rounded.DeleteOutline,
+                    style = DotButtonStyle.DESTRUCTIVE,
+                    onClick = onDelete,
+                    modifier = Modifier.weight(0.9f)
+                )
+                DotActionButton(
+                    label = "Salva",
+                    icon = Icons.Rounded.Check,
+                    style = DotButtonStyle.PRIMARY,
+                    onClick = { onSave(title, body, category) },
+                    modifier = Modifier.weight(1.3f)
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+private object ThumbnailMemoryCache {
+    private val cache = android.util.LruCache<String, androidx.compose.ui.graphics.ImageBitmap>(8)
+
+    fun get(path: String): androidx.compose.ui.graphics.ImageBitmap? = cache.get(path)
+
+    fun put(path: String, bitmap: androidx.compose.ui.graphics.ImageBitmap) {
+        cache.put(path, bitmap)
+    }
+}
+
+@Composable
 private fun LocalThumbnailImage(
     path: String,
     modifier: Modifier = Modifier
 ) {
-    val bitmap by produceState<Bitmap?>(initialValue = null, key1 = path) {
+    val imageBitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(
+        initialValue = ThumbnailMemoryCache.get(path),
+        key1 = path
+    ) {
+        if (value != null) return@produceState
         value = withContext(Dispatchers.IO) {
             runCatching {
-                val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
-                BitmapFactory.decodeFile(path, opts)
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(path, bounds)
+                val maxSide = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+                var sample = 1
+                while (maxSide / sample > 640) sample *= 2
+                val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                BitmapFactory.decodeFile(path, opts)?.asImageBitmap()?.also {
+                    ThumbnailMemoryCache.put(path, it)
+                }
             }.getOrNull()
         }
     }
-    bitmap?.let { bmp ->
+    imageBitmap?.let { bmp ->
         Image(
-            bitmap = bmp.asImageBitmap(),
+            bitmap = bmp,
             contentDescription = "Foto etichetta",
             contentScale = ContentScale.Crop,
             modifier = modifier

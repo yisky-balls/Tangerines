@@ -54,9 +54,29 @@ enum class LiquidGlassStyle(
     }
 }
 
+enum class EssentialKeyMode(
+    val label: String,
+    val description: String
+) {
+    HOLD_TO_TALK(
+        label = "Tieni premuto",
+        description = "Tieni premuto l'Essential Key per registrare; rilascia per salvare ed elaborare con Gemini."
+    ),
+    LONG_PRESS_TOGGLE(
+        label = "Toggle",
+        description = "Pressione lunga per avviare la registrazione; premi di nuovo per fermare ed elaborare."
+    );
+
+    companion object {
+        fun fromStored(raw: String?): EssentialKeyMode =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: HOLD_TO_TALK
+    }
+}
+
 data class AppSettings(
     val geminiApiKey: String = "",
     val geminiModel: String = DEFAULT_GEMINI_MODEL,
+    val geminiWebSearchEnabled: Boolean = true,
     val sheetsEndpointUrl: String = "",
     val sheetsSecretToken: String = "",
     val targetKcal: Int? = null,
@@ -69,14 +89,21 @@ data class AppSettings(
     val starterSeeded: Boolean = false,
     val quickCounterFoodId: String? = null,
     val weightGoalMode: WeightGoalMode = WeightGoalMode.BULK,
-    val liquidGlassStyle: LiquidGlassStyle = LiquidGlassStyle.DEEP_OBSIDIAN
+    val liquidGlassStyle: LiquidGlassStyle = LiquidGlassStyle.DEEP_OBSIDIAN,
+    val essentialKeyEnabled: Boolean = true,
+    val essentialKeyScanCode: Int = DEFAULT_ESSENTIAL_KEY_SCAN_CODE,
+    val essentialKeyMode: EssentialKeyMode = EssentialKeyMode.HOLD_TO_TALK,
+    val essentialKeyShizukuEnabled: Boolean = true,
+    val lastHabitAnalysisAt: Long? = null
 ) {
     val hasGeminiKey: Boolean get() = geminiApiKey.isNotBlank()
     val hasSheetsEndpoint: Boolean get() = sheetsEndpointUrl.isNotBlank()
 
     companion object {
+        const val DEFAULT_ESSENTIAL_KEY_SCAN_CODE = 250
         const val DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen"
         val MODEL_PRESETS = listOf(
+            "gemini-helium",
             "gemini-4-hydrogen",
             "gemini-3.8-flash",
             "gemini-3.5-flash-lite",
@@ -90,6 +117,7 @@ class SettingsRepository(private val context: Context) {
     private object Keys {
         val GEMINI_API_KEY = stringPreferencesKey("gemini_api_key")
         val GEMINI_MODEL = stringPreferencesKey("gemini_model")
+        val GEMINI_WEB_SEARCH_ENABLED = booleanPreferencesKey("gemini_web_search_enabled")
         val SHEETS_ENDPOINT_URL = stringPreferencesKey("sheets_endpoint_url")
         val SHEETS_SECRET_TOKEN = stringPreferencesKey("sheets_secret_token")
         val TARGET_KCAL = intPreferencesKey("target_kcal")
@@ -103,6 +131,11 @@ class SettingsRepository(private val context: Context) {
         val QUICK_COUNTER_FOOD_ID = stringPreferencesKey("quick_counter_food_id")
         val WEIGHT_GOAL_MODE = stringPreferencesKey("weight_goal_mode")
         val LIQUID_GLASS_STYLE = stringPreferencesKey("liquid_glass_style")
+        val ESSENTIAL_KEY_ENABLED = booleanPreferencesKey("essential_key_enabled")
+        val ESSENTIAL_KEY_SCAN_CODE = intPreferencesKey("essential_key_scan_code")
+        val ESSENTIAL_KEY_MODE = stringPreferencesKey("essential_key_mode")
+        val ESSENTIAL_KEY_SHIZUKU_ENABLED = booleanPreferencesKey("essential_key_shizuku_enabled")
+        val LAST_HABIT_ANALYSIS_AT = longPreferencesKey("last_habit_analysis_at")
     }
 
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
@@ -110,6 +143,7 @@ class SettingsRepository(private val context: Context) {
             geminiApiKey = prefs[Keys.GEMINI_API_KEY].orEmpty(),
             geminiModel = prefs[Keys.GEMINI_MODEL]?.takeIf { it.isNotBlank() }
                 ?: AppSettings.DEFAULT_GEMINI_MODEL,
+            geminiWebSearchEnabled = prefs[Keys.GEMINI_WEB_SEARCH_ENABLED] ?: true,
             sheetsEndpointUrl = prefs[Keys.SHEETS_ENDPOINT_URL].orEmpty(),
             sheetsSecretToken = prefs[Keys.SHEETS_SECRET_TOKEN].orEmpty(),
             targetKcal = prefs[Keys.TARGET_KCAL]?.takeIf { it > 0 },
@@ -122,7 +156,13 @@ class SettingsRepository(private val context: Context) {
             starterSeeded = prefs[Keys.STARTER_SEEDED] ?: false,
             quickCounterFoodId = prefs[Keys.QUICK_COUNTER_FOOD_ID]?.takeIf { it.isNotBlank() },
             weightGoalMode = WeightGoalMode.fromStored(prefs[Keys.WEIGHT_GOAL_MODE]),
-            liquidGlassStyle = LiquidGlassStyle.fromStored(prefs[Keys.LIQUID_GLASS_STYLE])
+            liquidGlassStyle = LiquidGlassStyle.fromStored(prefs[Keys.LIQUID_GLASS_STYLE]),
+            essentialKeyEnabled = prefs[Keys.ESSENTIAL_KEY_ENABLED] ?: true,
+            essentialKeyScanCode = prefs[Keys.ESSENTIAL_KEY_SCAN_CODE]?.takeIf { it > 0 }
+                ?: AppSettings.DEFAULT_ESSENTIAL_KEY_SCAN_CODE,
+            essentialKeyMode = EssentialKeyMode.fromStored(prefs[Keys.ESSENTIAL_KEY_MODE]),
+            essentialKeyShizukuEnabled = prefs[Keys.ESSENTIAL_KEY_SHIZUKU_ENABLED] ?: true,
+            lastHabitAnalysisAt = prefs[Keys.LAST_HABIT_ANALYSIS_AT]
         )
     }
 
@@ -191,6 +231,43 @@ class SettingsRepository(private val context: Context) {
     suspend fun setLiquidGlassStyle(style: LiquidGlassStyle) {
         context.settingsDataStore.edit { prefs ->
             prefs[Keys.LIQUID_GLASS_STYLE] = style.name
+        }
+    }
+
+    suspend fun setEssentialKeyEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[Keys.ESSENTIAL_KEY_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setEssentialKeyScanCode(scanCode: Int) {
+        if (scanCode <= 0) return
+        context.settingsDataStore.edit { prefs ->
+            prefs[Keys.ESSENTIAL_KEY_SCAN_CODE] = scanCode
+        }
+    }
+
+    suspend fun setEssentialKeyMode(mode: EssentialKeyMode) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[Keys.ESSENTIAL_KEY_MODE] = mode.name
+        }
+    }
+
+    suspend fun setEssentialKeyShizukuEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[Keys.ESSENTIAL_KEY_SHIZUKU_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setGeminiWebSearchEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[Keys.GEMINI_WEB_SEARCH_ENABLED] = enabled
+        }
+    }
+
+    suspend fun recordHabitAnalysisAt(timestampMs: Long) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[Keys.LAST_HABIT_ANALYSIS_AT] = timestampMs
         }
     }
 

@@ -12,9 +12,12 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         FoodItemEntity::class,
         MealLogEntity::class,
         ChatMessageEntity::class,
-        WeightEntryEntity::class
+        WeightEntryEntity::class,
+        PersonalNoteEntity::class,
+        HabitReportEntity::class,
+        HabitMemoryEntity::class
     ],
-    version = 2,
+    version = 4,
     exportSchema = false
 )
 abstract class TangerinesDatabase : RoomDatabase() {
@@ -22,6 +25,9 @@ abstract class TangerinesDatabase : RoomDatabase() {
     abstract fun mealLogDao(): MealLogDao
     abstract fun chatMessageDao(): ChatMessageDao
     abstract fun weightEntryDao(): WeightEntryDao
+    abstract fun personalNoteDao(): PersonalNoteDao
+    abstract fun habitReportDao(): HabitReportDao
+    abstract fun habitMemoryDao(): HabitMemoryDao
 
     companion object {
         @Volatile
@@ -47,6 +53,83 @@ abstract class TangerinesDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `chat_messages` ADD COLUMN `audioPath` TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE `chat_messages` ADD COLUMN `audioDurationMs` INTEGER DEFAULT NULL")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `personal_notes` (
+                        `id` TEXT NOT NULL,
+                        `dateIso` TEXT NOT NULL,
+                        `timestamp` INTEGER NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `body` TEXT NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `tags` TEXT NOT NULL,
+                        `audioPath` TEXT,
+                        `audioDurationMs` INTEGER,
+                        `chatMessageId` TEXT,
+                        `isPinned` INTEGER NOT NULL,
+                        `isDeleted` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_personal_notes_dateIso` ON `personal_notes` (`dateIso`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_personal_notes_chatMessageId` ON `personal_notes` (`chatMessageId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_personal_notes_isPinned` ON `personal_notes` (`isPinned`)"
+                )
+            }
+        }
+
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `habit_reports` (
+                        `dateIso` TEXT NOT NULL,
+                        `generatedAt` INTEGER NOT NULL,
+                        `modelUsed` TEXT NOT NULL,
+                        `analyzedDaysCount` INTEGER NOT NULL,
+                        `habitScore` INTEGER NOT NULL,
+                        `headline` TEXT NOT NULL,
+                        `summary` TEXT NOT NULL,
+                        `macroDeepDiveJson` TEXT NOT NULL,
+                        `improvementsJson` TEXT NOT NULL,
+                        `micronutrientsJson` TEXT NOT NULL,
+                        `secondaryInsightsJson` TEXT NOT NULL,
+                        PRIMARY KEY(`dateIso`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_habit_reports_generatedAt` ON `habit_reports` (`generatedAt`)"
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `habit_memories` (
+                        `id` TEXT NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `fact` TEXT NOT NULL,
+                        `confidence` TEXT NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_habit_memories_updatedAt` ON `habit_memories` (`updatedAt`)"
+                )
+            }
+        }
+
         fun getInstance(context: Context): TangerinesDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -55,7 +138,7 @@ abstract class TangerinesDatabase : RoomDatabase() {
                     "tangerines.db"
                 )
                     .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }
